@@ -206,6 +206,12 @@ describe('channel.*', () => {
     expect(parseResponse('channel.add', { status: 'not-found' })).toEqual({ status: 'not-found' })
   })
 
+  it('channel.add accepte la limite de chaînes atteinte, sans chaîne', () => {
+    const response = { status: 'limit-reached' }
+
+    expect(parseResponse('channel.add', response)).toEqual(response)
+  })
+
   it('channel.add accepte une chaîne déjà surveillée', () => {
     const response = { channel: CHANNEL, status: 'already-watched' }
 
