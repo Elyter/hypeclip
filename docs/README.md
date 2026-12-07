@@ -4,6 +4,7 @@
 | ----------------- | --------------------------------------------- | ----------- |
 | `architecture.md` | Vue d'ensemble, diagrammes, choix techniques  | William     |
 | `redis.md`        | Table des clés Redis                          | William     |
+| `nats.md`         | Sujets NATS et leurs contrats                 | William     |
 | `queues.md`       | Queues BullMQ et leur justification           | Raph        |
 | `auth.md`         | `user-service` : authentification, rôles, JWT | Eliott      |
 | `gateway.md`      | Routage, Swagger, rate limiting               | César       |
