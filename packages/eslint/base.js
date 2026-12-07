@@ -13,7 +13,7 @@ export default defineConfig(
   tseslint.configs.recommendedTypeChecked,
   perfectionist.configs['recommended-natural'],
   sonarjs.configs.recommended,
-  unicorn.configs['flat/recommended'],
+  unicorn.configs.recommended,
   stylistic.configs.recommended,
   {
     languageOptions: {
