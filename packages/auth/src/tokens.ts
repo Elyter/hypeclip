@@ -1,7 +1,9 @@
 import { roleSchema } from '@hypeclip/contracts'
 import jwt from 'jsonwebtoken'
-import { type KeyObject } from 'node:crypto'
+import { KeyObject } from 'node:crypto'
 import { z } from 'zod'
+
+import { keyId } from './keys.js'
 
 /** Seul algorithme accepté : signature RSA, la gateway n'a que la clé publique. */
 export const JWT_ALGORITHM = 'RS256'
@@ -36,12 +38,28 @@ export function signAccessToken(
     audience: JWT_AUDIENCE,
     expiresIn: options.expiresInSeconds ?? ACCESS_TOKEN_TTL_SECONDS,
     issuer: JWT_ISSUER,
+    keyid: keyId(privateKey),
     subject: sub,
   })
 }
 
-/** Vérifie un access token avec la clé publique et renvoie ses claims. Lève InvalidTokenError sinon. */
-export function verifyAccessToken(token: string, publicKey: KeyObject): AccessTokenClaims {
+/**
+ * Vérifie un access token et renvoie ses claims. Lève InvalidTokenError sinon. La clé est choisie
+ * parmi `publicKeys` d'après le `kid` du token : pendant une rotation, la gateway accepte l'ancienne
+ * et la nouvelle clé.
+ */
+export function verifyAccessToken(
+  token: string,
+  publicKeys: KeyObject | readonly KeyObject[],
+): AccessTokenClaims {
+  const kid = jwt.decode(token, { complete: true })?.header.kid
+  const keys = publicKeys instanceof KeyObject ? [publicKeys] : publicKeys
+  const publicKey = kid ? keys.find((key) => keyId(key) === kid) : undefined
+
+  if (!publicKey) {
+    throw new InvalidTokenError('Token sans kid ou signé par une clé inconnue')
+  }
+
   let payload: unknown
 
   try {

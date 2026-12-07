@@ -1,5 +1,12 @@
 import 'reflect-metadata'
-import { Controller, Get, type INestApplication, UseGuards } from '@nestjs/common'
+import {
+  Controller,
+  type ExecutionContext,
+  Get,
+  type INestApplication,
+  UseGuards,
+} from '@nestjs/common'
+import { Reflector } from '@nestjs/core'
 import { Test } from '@nestjs/testing'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
@@ -52,7 +59,7 @@ describe('JwtAuthGuard et RolesGuard', () => {
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({
       controllers: [TestController],
-      imports: [AuthModule.forRoot({ publicKey: loadPublicKey(pems.publicKey) })],
+      imports: [AuthModule.forRoot({ publicKeys: [loadPublicKey(pems.publicKey)] })],
     }).compile()
 
     app = moduleRef.createNestApplication({ logger: false })
@@ -88,6 +95,12 @@ describe('JwtAuthGuard et RolesGuard', () => {
     expect(await statusOf('/me', signAccessToken({ role: 'admin', sub: USER_ID }, other))).toBe(401)
   })
 
+  it('accepte le schéma Bearer quelle que soit sa casse', async () => {
+    const response = await request('/me', tokenFor('viewer'), 'bearer')
+
+    expect(response.status).toBe(200)
+  })
+
   it("répond 401 si l'en-tête n'est pas au format Bearer", async () => {
     const response = await request('/me', tokenFor('admin'), 'Basic')
 
@@ -109,5 +122,38 @@ describe('JwtAuthGuard et RolesGuard', () => {
   it('répond 403 à un rôle absent de @Roles()', async () => {
     expect(await statusOf('/admin', tokenFor('streamer'))).toBe(403)
     expect(await statusOf('/staff', tokenFor('viewer'))).toBe(403)
+  })
+})
+
+describe('hors HTTP', () => {
+  const reflector = new Reflector()
+  const wsContext = (handler: (...args: never[]) => unknown) =>
+    ({
+      getClass: () => TestController,
+      getHandler: () => handler,
+      getType: () => 'ws',
+      switchToHttp: () => {
+        throw new Error('contexte HTTP lu hors HTTP')
+      },
+    }) as unknown as ExecutionContext
+
+  /* eslint-disable @typescript-eslint/unbound-method -- seule la référence sert, pour lire les métadonnées */
+  const { admin, me, open } = TestController.prototype
+  /* eslint-enable @typescript-eslint/unbound-method */
+
+  it('JwtAuthGuard refuse sans lire de token', () => {
+    const guard = new JwtAuthGuard({ publicKeys: [loadPublicKey(pems.publicKey)] }, reflector)
+
+    expect(guard.canActivate(wsContext(me))).toBe(false)
+  })
+
+  it('JwtAuthGuard laisse passer une route @Public()', () => {
+    const guard = new JwtAuthGuard({ publicKeys: [loadPublicKey(pems.publicKey)] }, reflector)
+
+    expect(guard.canActivate(wsContext(open))).toBe(true)
+  })
+
+  it('RolesGuard refuse une route avec @Roles()', () => {
+    expect(new RolesGuard(reflector).canActivate(wsContext(admin))).toBe(false)
   })
 })

@@ -12,8 +12,12 @@ export const Public = () => SetMetadata(IS_PUBLIC_KEY, true)
 /** Rôles autorisés sur une route ou un contrôleur, vérifiés par RolesGuard. */
 export const Roles = (...roles: [Role, ...Role[]]) => SetMetadata(ROLES_KEY, roles)
 
-/** Injecte les claims du token vérifié par JwtAuthGuard : `@CurrentUser() user: AccessTokenClaims`. */
-export const CurrentUser = createParamDecorator(
-  (_data: unknown, context: ExecutionContext) =>
-    context.switchToHttp().getRequest<AuthenticatedRequest>().user,
+/**
+ * Injecte les claims du token vérifié par JwtAuthGuard : `@CurrentUser() user: AccessTokenClaims`.
+ * Vaut `undefined` hors HTTP.
+ */
+export const CurrentUser = createParamDecorator((_data: unknown, context: ExecutionContext) =>
+  context.getType() === 'http'
+    ? context.switchToHttp().getRequest<AuthenticatedRequest>().user
+    : undefined,
 )

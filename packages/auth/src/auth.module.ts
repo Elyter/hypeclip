@@ -5,9 +5,9 @@ import { JwtAuthGuard } from './jwt-auth.guard.js'
 import { RolesGuard } from './roles.guard.js'
 
 /**
- * Fournit JwtAuthGuard et RolesGuard, configurés avec la clé publique :
+ * Fournit JwtAuthGuard et RolesGuard, configurés avec les clés publiques :
  *
- *   AuthModule.forRoot({ publicKey: loadPublicKey(readPemFromEnv('JWT_PUBLIC_KEY')) })
+ *   AuthModule.forRoot({ publicKeys: readPemsFromEnv('JWT_PUBLIC_KEY').map(loadPublicKey) })
  */
 @Module({})
 export class AuthModule {

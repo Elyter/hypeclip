@@ -14,7 +14,7 @@ import { type AuthenticatedRequest } from './request.js'
 /**
  * Autorise la requête si le rôle du token fait partie de ceux de `@Roles()`. À placer après
  * JwtAuthGuard, qui fournit `request.user`. Sans `@Roles()`, la route est ouverte à tout
- * utilisateur connecté. Répond 403 si le rôle ne convient pas.
+ * utilisateur connecté. Répond 403 si le rôle ne convient pas. Réservé à HTTP, comme JwtAuthGuard.
  */
 @Injectable()
 export class RolesGuard implements CanActivate {
@@ -28,6 +28,10 @@ export class RolesGuard implements CanActivate {
 
     if (!roles || roles.length === 0) {
       return true
+    }
+
+    if (context.getType() !== 'http') {
+      return false
     }
 
     const { user } = context.switchToHttp().getRequest<AuthenticatedRequest>()
