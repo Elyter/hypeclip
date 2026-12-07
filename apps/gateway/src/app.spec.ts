@@ -100,10 +100,10 @@ describe('gateway', () => {
       const gateway = await startGateway()
       app = gateway.app
 
-      await gateway.get('/clips?channelId=1234&cursor=bmV4dA&limit=5')
+      await gateway.get('/clips?channelLogin=some_streamer&cursor=bmV4dA&limit=5')
 
       expect(gateway.send).toHaveBeenCalledWith('clip.list', {
-        channelId: '1234',
+        channelLogin: 'some_streamer',
         cursor: 'bmV4dA',
         limit: 5,
       })
@@ -113,7 +113,7 @@ describe('gateway', () => {
       ['limit=0'],
       ['limit=51'],
       ['limit=abc'],
-      ['channelId=some_streamer'],
+      ['channelLogin=Some_Streamer'],
       ['cursor=a%2Fb'],
       ['limit=1&limit=2'],
     ])('répond 400 sans appeler le service pour ?%s', async (query) => {
@@ -226,7 +226,7 @@ describe('gateway', () => {
       expect(Object.keys(document.paths)).toEqual(expect.arrayContaining(['/clips', '/me']))
       expect(document.paths['/health']).toBeUndefined()
       expect(document.paths['/clips']?.get.parameters?.map(({ name }) => name).toSorted()).toEqual([
-        'channelId',
+        'channelLogin',
         'cursor',
         'limit',
       ])

@@ -30,11 +30,11 @@ Chaque route HTTP correspond à une requête NATS dont le contrat est dans `@hyp
 
 ### `GET /clips`
 
-| Paramètre   | Défaut | Contenu                                                     |
-| ----------- | ------ | ----------------------------------------------------------- |
-| `limit`     | `20`   | Nombre de clips, de 1 à 50                                  |
-| `channelId` | aucun  | Identifiant Twitch de la chaîne ; absent, le fil global     |
-| `cursor`    | aucun  | Le `nextCursor` de la page précédente ; absent, la 1re page |
+| Paramètre      | Défaut | Contenu                                                          |
+| -------------- | ------ | ---------------------------------------------------------------- |
+| `limit`        | `20`   | Nombre de clips, de 1 à 50                                       |
+| `channelLogin` | aucun  | Login Twitch de la chaîne, en minuscules ; absent, le fil global |
+| `cursor`       | aucun  | Le `nextCursor` de la page précédente ; absent, la 1re page      |
 
 La réponse est `{ clips, nextCursor }`, du plus récent au plus ancien. `nextCursor` vaut `null` sur la dernière page. Le curseur est opaque : le front le renvoie tel quel, seul `clip-service` sait le lire.
 
