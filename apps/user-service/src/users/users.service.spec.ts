@@ -49,4 +49,8 @@ describe('toUser', () => {
   it('ne transmet pas les champs internes à la table', () => {
     expect(toUser(row)).not.toHaveProperty('updatedAt')
   })
+
+  it('refuse une ligne hors contrat', () => {
+    expect(() => toUser({ ...row, login: 'Pas Un Login' })).toThrow()
+  })
 })

@@ -1,4 +1,4 @@
-import { type User } from '@hypeclip/contracts'
+import { type User, userSchema } from '@hypeclip/contracts'
 import { Injectable } from '@nestjs/common'
 
 import { type User as UserRow } from '../generated/prisma/client'
@@ -15,14 +15,17 @@ export class UsersService {
   }
 }
 
-/** Ligne de la table `users` vers le contrat partagé avec les autres services. */
+/**
+ * Ligne de la table `users` vers le contrat partagé avec les autres services. Validée ici : une ligne
+ * hors contrat échoue dans user-service plutôt que chez l'appelant.
+ */
 export function toUser(row: UserRow): User {
-  return {
+  return userSchema.parse({
     createdAt: row.createdAt.toISOString(),
     displayName: row.displayName,
     id: row.id,
     login: row.login,
     role: row.role,
     twitchId: row.twitchId,
-  }
+  })
 }
