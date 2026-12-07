@@ -10,7 +10,7 @@ import {
   useState,
 } from 'react'
 
-import { loginUrl, logoutRequest, REFRESH_MARGIN_MS, refreshAccess } from '../api/auth'
+import { loginUrl, logoutRequest, refreshAccess, refreshDelay } from '../api/auth'
 import { setAccessToken, setUnauthorizedHandler } from './access-token'
 
 /**
@@ -36,12 +36,17 @@ const AuthContext = createContext<AuthContextValue | undefined>(undefined)
  *
  * Seul un 401 déconnecte. Une panne passagère (réseau, gateway indisponible) garde l'état en place
  * et réessaie, plus tôt si le navigateur retrouve le réseau.
+ *
+ * Une déconnexion rend caduc tout renouvellement déjà parti : sa réponse est ignorée.
  */
 export function AuthProvider({ children }: { readonly children: ReactNode }) {
   const [state, setState] = useState<AuthState>({ status: 'loading' })
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  // Incrémentée à chaque déconnexion : un renouvellement d'une génération passée n'a plus d'effet.
+  const generation = useRef(0)
 
   const signOut = useCallback(() => {
+    generation.current++
     clearTimeout(timer.current)
     setAccessToken(undefined)
     setState({ status: 'anonymous' })
@@ -57,8 +62,10 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
       timer.current = setTimeout(() => void renew(), Math.max(0, delay))
     }
 
-    const apply = (access: AuthAccess | null): boolean => {
-      if (!active) {
+    const current = (startedAt: number) => active && startedAt === generation.current
+
+    const apply = (access: AuthAccess | null, startedAt: number): boolean => {
+      if (!current(startedAt)) {
         return false
       }
 
@@ -70,13 +77,13 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
 
       setAccessToken(access.accessToken)
       setState({ status: 'authenticated', user: access.user })
-      schedule(Date.parse(access.accessTokenExpiresAt) - Date.now() - REFRESH_MARGIN_MS)
+      schedule(refreshDelay(access))
 
       return true
     }
 
-    const retryLater = () => {
-      if (!active) {
+    const retryLater = (startedAt: number) => {
+      if (!current(startedAt)) {
         return
       }
 
@@ -88,15 +95,17 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
 
     // Un seul renouvellement à la fois dans l'onglet (timer et 401 simultanés).
     const renew = (): Promise<boolean> => {
+      const startedAt = generation.current
+
       inFlight ??= refreshAccess()
         .then(
           (access) => {
             failures = 0
 
-            return apply(access)
+            return apply(access, startedAt)
           },
           () => {
-            retryLater()
+            retryLater(startedAt)
 
             return false
           },

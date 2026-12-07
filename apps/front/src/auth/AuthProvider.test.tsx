@@ -27,12 +27,25 @@ const access = (token: string, ttlMs = 15 * 60_000): AuthAccess => ({
 
 type FetchMock = Mock<typeof fetch>
 
+type Reply = AuthAccess | Error | number | Promise<string> | string
+
+/** Une promesse résolue à la main par le test. */
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((done) => {
+    resolve = done
+  })
+
+  return { promise, resolve }
+}
+
 /**
  * Fausse gateway : `/auth/refresh` consomme les réponses données, dans l'ordre (401 quand il n'y en
- * a plus) : un access token donne une session valable 15 min à partir de la réponse, un nombre ce
- * statut, une Error une panne réseau. `/auth/logout` 204 ; le reste comme la fausse gateway du fil.
+ * a plus) : un access token donne une session valable 15 min à partir de la réponse (une promesse,
+ * quand elle se résout), une `AuthAccess` est renvoyée telle quelle, un nombre donne ce statut, une
+ * Error une panne réseau. `/auth/logout` 204 ; le reste comme la fausse gateway du fil.
  */
-function gateway(...replies: (Error | number | string)[]): FetchMock {
+function gateway(...replies: Reply[]): FetchMock {
   const clips = createFakeFetch([])
 
   return vi.fn<typeof fetch>((input, init) => {
@@ -43,6 +56,14 @@ function gateway(...replies: (Error | number | string)[]): FetchMock {
 
       if (reply instanceof Error) {
         return Promise.reject(reply)
+      }
+
+      if (reply instanceof Promise) {
+        return reply.then((token) => Response.json(access(token)))
+      }
+
+      if (typeof reply === 'object') {
+        return Promise.resolve(Response.json(reply))
       }
 
       return Promise.resolve(
@@ -137,6 +158,54 @@ describe('AuthProvider', () => {
     const logout = fetchMock.mock.calls.find(([input]) => pathOf(input) === '/auth/logout')
     expect(logout?.[1]).toMatchObject({ credentials: 'include', method: 'POST' })
     expect(getAccessToken()).toBeUndefined()
+  })
+
+  it('une déconnexion pendant un renouvellement en cours ignore sa réponse', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime.bind(vi) })
+    const pending = deferred<string>()
+    const fetchMock = gateway('access-1', pending.promise)
+
+    renderAt('/', fetchMock)
+    await screen.findByText('Some_Streamer')
+    // Le timer de 14 min lance le renouvellement, dont la réponse se fait attendre.
+    await act(() => vi.advanceTimersByTimeAsync(14 * 60_000 + 1000))
+    expect(refreshCalls(fetchMock)).toHaveLength(2)
+
+    await user.click(screen.getByRole('button', { name: 'Se déconnecter' }))
+    await act(async () => {
+      pending.resolve('access-2')
+      await pending.promise
+    })
+
+    expect(screen.getByRole('link', { name: 'Se connecter avec Twitch' })).toBeDefined()
+    expect(screen.queryByText('Some_Streamer')).toBeNull()
+    expect(getAccessToken()).toBeUndefined()
+
+    // Aucun renouvellement programmé par la réponse ignorée.
+    await act(() => vi.advanceTimersByTimeAsync(15 * 60_000))
+    expect(refreshCalls(fetchMock)).toHaveLength(2)
+  })
+
+  it("ne renouvelle pas en boucle quand l'horloge du poste avance de 20 min", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const iat = Math.floor(Date.now() / 1000) - 20 * 60
+    const payload = btoa(JSON.stringify({ exp: iat + 15 * 60, iat })).replaceAll('=', '')
+    // Vu du poste, l'access token a déjà expiré il y a 5 min.
+    const skewed = (token: string): AuthAccess => ({
+      ...access(`eyJhbGciOiJSUzI1NiJ9.${payload}.${token}`),
+      accessTokenExpiresAt: new Date(Date.now() - 5 * 60_000).toISOString(),
+    })
+    const fetchMock = gateway(skewed('a'), skewed('b'))
+
+    renderAt('/', fetchMock)
+    await screen.findByText('Some_Streamer')
+
+    await act(() => vi.advanceTimersByTimeAsync(60_000))
+    expect(refreshCalls(fetchMock)).toHaveLength(1)
+
+    await act(() => vi.advanceTimersByTimeAsync(13 * 60_000 + 1000))
+    expect(refreshCalls(fetchMock)).toHaveLength(2)
   })
 
   it('repasse en visiteur même si la déconnexion échoue côté gateway', async () => {

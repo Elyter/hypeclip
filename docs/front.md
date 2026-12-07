@@ -42,7 +42,9 @@ Le flux complet est décrit dans [`auth.md`](auth.md#connexion-avec-twitch) ; c�
 - **`AuthProvider`** (dans `App`) : au chargement, `POST /auth/refresh` avec `credentials: 'include'`. Une réponse 200 donne l'access token et l'utilisateur ; un 401, le visiteur. `useAuth()` renvoie `{ status: 'loading' | 'anonymous' | 'authenticated', user?, loginUrl, logout }`.
 - **Access token en mémoire seulement** (`src/auth/access-token.ts`), jamais dans `localStorage` : un rechargement de page le redemande avec le cookie.
 - **Renouvellement** : programmé une minute avant l'expiration de l'access token (15 min), et sur un 401 d'un appel API. Un seul renouvellement à la fois dans l'onglet. Entre onglets, un verrou `navigator.locks` (`hypeclip-auth-refresh`) les fait passer l'un après l'autre : le second envoie déjà le nouveau cookie.
-- **Se déconnecter** : `POST /auth/logout`, puis visiteur, même si la gateway ne répond pas.
+  - Le délai se compte à partir de la réception, avec la durée de vie lue dans le token (`exp - iat`) : une horloge du poste décalée ne le fausse pas. Il ne descend jamais sous 30 s.
+  - En cas de panne, seul un 401 déconnecte. Nouveaux essais après 2 s, 5 s, 15 s, 30 s, puis toutes les minutes, et tout de suite à l'événement `online`. Un appel dure 10 s au plus.
+- **Se déconnecter** : visiteur tout de suite, puis `POST /auth/logout`, même si la gateway ne répond pas. Un renouvellement encore en route est ignoré à son retour. La requête passe sous le même verrou que les renouvellements : elle part après celui d'un autre onglet, avec le dernier cookie.
 - **Retour en erreur** : la gateway ajoute `?login=error` ou `?login=cancelled` ; `LoginNotice` affiche un message puis retire le paramètre de l'URL.
 
 Le front et la gateway doivent être sur le même site (même domaine enregistrable) pour que le cookie parte avec les appels : `localhost` en développement.
