@@ -103,6 +103,28 @@ a {
   cursor: not-allowed;
 }
 
+/* Le lien « Se connecter avec Twitch » a l'allure d'un bouton. */
+a.button {
+  text-decoration: none;
+}
+
+.account {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+}
+
+.account-name {
+  font-weight: 600;
+}
+
+.notice {
+  margin: 0 0 1rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: 0.375rem;
+}
+
 .placeholder {
   margin-bottom: 0.75rem;
   padding: 1.5rem 1rem;

@@ -12,7 +12,8 @@ React 19 + Vite, React Router (mode data, `createBrowserRouter`) et TanStack Que
 | `src/lib/query-client.ts`  | Options par défaut des requêtes (données fraîches 30 s via `staleTime`, 1 nouvel essai sauf sur une 4xx, pas de refetch au focus) |
 | `src/lib/relative-time.ts` | Dates relatives en français (« il y a 2 min »)                                                                                    |
 | `src/api/`                 | Appels HTTP à la gateway, hooks TanStack Query, fausse gateway                                                                    |
-| `src/components/`          | Composants partagés (`Layout`, `Placeholder`, `ClipFeed`, `ClipCard`)                                                             |
+| `src/auth/`                | La session : `AuthProvider`, `useAuth()` et l'access token en mémoire                                                             |
+| `src/components/`          | Composants partagés (`Layout`, `Placeholder`, `ClipFeed`, `ClipCard`, `AuthButton`, `LoginNotice`)                                |
 | `src/pages/`               | Un composant par écran                                                                                                            |
 
 Les tests (`*.test.tsx`, ou `*.test.ts` sans JSX ; Vitest + Testing Library, jsdom) montent l'app avec `createMemoryRouter` et remplacent `fetch` par la fausse gateway (`vi.stubGlobal`).
@@ -21,7 +22,8 @@ Les tests (`*.test.tsx`, ou `*.test.ts` sans JSX ; Vitest + Testing Library, jsd
 
 Tous les appels HTTP passent par `src/api/` : aucun composant n'appelle `fetch` lui-même.
 
-- `client.ts` : la base d'URL et `getJson`, qui lève une `ApiError` sur un statut d'erreur.
+- `client.ts` : la base d'URL et `getJson`, qui lève une `ApiError` sur un statut d'erreur. Avec une session, `getJson` envoie l'access token (`Authorization: Bearer`) ; sur un 401, il renouvelle la session et rejoue l'appel une fois.
+- `auth.ts` : `refreshAccess` (`POST /auth/refresh`), `logoutRequest` (`POST /auth/logout`) et `loginUrl`. Voir [Connexion](#connexion-us1).
 - `clips.ts` : `fetchClipPage`, une page du fil via `GET /clips`. La réponse est validée avec `clipListResponseSchema` de `@hypeclip/contracts` : une réponse hors contrat, par exemple une url de clip qui ne mène pas à Twitch, est traitée comme une erreur.
 - `use-clip-feed.ts` : le hook `useClipFeed(channelLogin?)` (`useInfiniteQuery`), une entrée de cache par fil (`['clips', 'all']`, `['clips', login]`).
 
@@ -31,6 +33,21 @@ Tous les appels HTTP passent par `src/api/` : aucun composant n'appelle `fetch` 
 | `VITE_FAKE_API` | `true` : une fausse gateway en mémoire (`src/api/fake-api.ts`, 65 clips, 400 ms de latence) remplace la vraie.      |
 
 Modèle dans `apps/front/.env.example` (`cp .env.example .env`). En production, la branche de la fausse gateway disparaît du bundle. La gateway doit autoriser l'origine du front en CORS (`GATEWAY_CORS_ORIGINS`, `http://localhost:5173` par défaut).
+
+## Connexion (US1)
+
+Le flux complet est décrit dans [`auth.md`](auth.md#connexion-avec-twitch) ; côté front :
+
+- **Se connecter** : le bouton « Se connecter avec Twitch » est un lien vers `${VITE_API_URL}/auth/twitch`, une navigation pleine page. La gateway redirige vers Twitch, puis revient sur le front avec le cookie de session `hc_refresh` (`httpOnly`, illisible par le JavaScript).
+- **`AuthProvider`** (dans `App`) : au chargement, `POST /auth/refresh` avec `credentials: 'include'`. Une réponse 200 donne l'access token et l'utilisateur ; un 401, le visiteur. `useAuth()` renvoie `{ status: 'loading' | 'anonymous' | 'authenticated', user?, loginUrl, logout }`.
+- **Access token en mémoire seulement** (`src/auth/access-token.ts`), jamais dans `localStorage` : un rechargement de page le redemande avec le cookie.
+- **Renouvellement** : programmé une minute avant l'expiration de l'access token (15 min), et sur un 401 d'un appel API. Un seul renouvellement à la fois dans l'onglet. Entre onglets, un verrou `navigator.locks` (`hypeclip-auth-refresh`) les fait passer l'un après l'autre : le second envoie déjà le nouveau cookie.
+- **Se déconnecter** : `POST /auth/logout`, puis visiteur, même si la gateway ne répond pas.
+- **Retour en erreur** : la gateway ajoute `?login=error` ou `?login=cancelled` ; `LoginNotice` affiche un message puis retire le paramètre de l'URL.
+
+Le front et la gateway doivent être sur le même site (même domaine enregistrable) pour que le cookie parte avec les appels : `localhost` en développement.
+
+La fausse gateway (`VITE_FAKE_API=true`) n'a jamais de session : `POST /auth/refresh` répond 401.
 
 ## Fil des clips (US8)
 
@@ -56,7 +73,7 @@ Erreurs de la gateway : 400 (paramètres refusés), 429 (débit dépassé), 502,
 | `/settings`          | Réglages streamer      | streamer    | US11         |
 | `/admin`             | Administration         | admin       | US2, US3     |
 
-Les rôles ne sont pas encore vérifiés côté front : il faut la connexion (US1). Le front masquera ce que l'utilisateur ne peut pas faire, mais c'est la gateway qui refuse l'accès (403).
+Les rôles ne sont pas encore vérifiés côté front ; la connexion (US1) donne maintenant le rôle de l'utilisateur. Le front masquera ce que l'utilisateur ne peut pas faire, mais c'est la gateway qui refuse l'accès (403).
 
 ## Maquettes en fil de fer
 
