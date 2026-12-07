@@ -13,11 +13,19 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "lint": "pnpm build:packages && pnpm -r --if-present lint",
-    "test": "pnpm build:packages && pnpm -r --if-present test",
+    "prepare": "husky || true",
+    "test": "pnpm build:packages && vitest run",
+    "test:coverage": "pnpm build:packages && vitest run --coverage",
     "test:integration": "pnpm build:packages && pnpm -r --if-present test:integration",
+    "test:watch": "pnpm build:packages && vitest",
     "typecheck": "pnpm build:packages && pnpm -r --if-present typecheck"
   },
   "devDependencies": {
-    "prettier": "^3.10.2"
+    "@commitlint/cli": "^21.3.0",
+    "@commitlint/config-conventional": "^21.3.0",
+    "@vitest/coverage-v8": "^5.1.2",
+    "husky": "^9.1.7",
+    "prettier": "^3.10.2",
+    "vitest": "^5.1.2"
   }
 }
