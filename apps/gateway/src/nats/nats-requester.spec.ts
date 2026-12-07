@@ -104,4 +104,21 @@ describe('NatsRequester', () => {
     await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS)
     await assertion
   })
+
+  it('respecte le délai passé en option, au lieu du délai par défaut', async () => {
+    vi.useFakeTimers()
+    const { requester } = requesterReplying(NEVER)
+    let settled = false
+    const result = requester
+      .request('clip.list', { limit: 20 }, { timeoutMs: 10_000 })
+      .finally(() => {
+        settled = true
+      })
+    const assertion = expect(result).rejects.toThrow(GatewayTimeoutException)
+
+    await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS)
+    expect(settled).toBe(false)
+    await vi.advanceTimersByTimeAsync(10_000 - REQUEST_TIMEOUT_MS)
+    await assertion
+  })
 })
