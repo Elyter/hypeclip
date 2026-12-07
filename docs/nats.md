@@ -18,12 +18,15 @@ Les identifiants de chaîne sont ceux de Twitch (`broadcaster_id`, des chiffres)
 
 Certains services répondent à des requêtes (un appelant attend une réponse). Leurs sujets suivent la convention `domaine[.ressource].action`, l'action au présent, ce qui les distingue des événements. Chaque sujet a un schéma pour la requête et un pour la réponse, dans `requestContracts`.
 
-| Sujet       | Traité par     | Appelé par | Requête                             | Réponse                                                      |
-| ----------- | -------------- | ---------- | ----------------------------------- | ------------------------------------------------------------ |
-| `clip.list` | `clip-service` | `gateway`  | `{ limit, channelLogin?, cursor? }` | `{ clips, nextCursor }`, `nextCursor` à `null` en fin de fil |
-| `user.get`  | `user-service` | `gateway`  | `{ userId }`                        | `{ user }`, `null` si le compte n'existe pas                 |
+| Sujet          | Traité par     | Appelé par | Requête                             | Réponse                                                                     |
+| -------------- | -------------- | ---------- | ----------------------------------- | --------------------------------------------------------------------------- |
+| `clip.list`    | `clip-service` | `gateway`  | `{ limit, channelLogin?, cursor? }` | `{ clips, nextCursor }`, `nextCursor` à `null` en fin de fil                |
+| `user.get`     | `user-service` | `gateway`  | `{ userId }`                        | `{ user }`, `null` si le compte n'existe pas                                |
+| `auth.login`   | `user-service` | `gateway`  | `{ code }`                          | `{ session }`, `null` si Twitch refuse le code                              |
+| `auth.refresh` | `user-service` | `gateway`  | `{ refreshToken }`                  | `{ session }`, `null` si le token est inconnu, expiré, révoqué ou réutilisé |
+| `auth.logout`  | `user-service` | `gateway`  | `{ refreshToken }`                  | `{ revoked }`, `false` si la session était déjà révoquée ou inconnue        |
 
-Le service qui répond valide la requête avec `parseRequest(sujet, donnée)` ; l'appelant peut valider la réponse avec `parseResponse`. Un service répliqué s'abonne dans un groupe de file NATS (option `queue` du transport NestJS) pour qu'une requête ne soit traitée qu'une fois. Détail de `user-service` : [`auth.md`](auth.md).
+Le service qui répond valide la requête avec `parseRequest(sujet, donnée)` ; l'appelant peut valider la réponse avec `parseResponse`. Un service répliqué s'abonne dans un groupe de file NATS (option `queue` du transport NestJS) pour qu'une requête ne soit traitée qu'une fois. Détail de `user-service`, de la session (`accessToken`, `refreshToken`, leurs dates d'expiration et `user`) et de la connexion : [`auth.md`](auth.md).
 
 `clip.list` renvoie une page du fil, du plus récent au plus ancien : tri par `confirmedAt DESC, puis clipId DESC` (`clipId` départage deux clips confirmés au même instant). Le curseur se compare dans le même sens : la page suivante commence au premier clip strictement après le couple `(confirmedAt, clipId)` du dernier clip reçu. `limit` va de 1 à 50 ; sans `channelLogin`, c'est le fil global. Le filtre porte sur le login de la chaîne, celui de l'url de sa page (`/channels/:login`) : c'est le seul identifiant dont dispose le front. Le curseur est opaque : l'appelant renvoie tel quel le `nextCursor` reçu pour avoir la page suivante, et seul `clip-service` sait le lire (par exemple la position du dernier clip de la page, encodée en base64url). Une pagination par curseur, plutôt que par numéro de page, ne saute ni ne répète de clip quand de nouveaux arrivent entre deux pages. Une page vide est toujours la dernière : `{ clips: [], nextCursor: "..." }` est refusé par le contrat, pour qu'un client qui boucle jusqu'à `nextCursor: null` ne redemande pas la même page sans fin. `clipId` fait 100 caractères ASCII au plus (lettres, chiffres, `_` et `-`, comme dans `packages/twitch`), pour que le curseur (200 caractères au plus) puisse toujours encoder la position du dernier clip.
 

@@ -32,5 +32,33 @@ model User {
   createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
+  refreshTokens RefreshToken[]
+
   @@map("users")
+}
+
+/// Un refresh token (US1). Seule son empreinte SHA-256 est stockée. Chaque renouvellement marque le
+/// token utilisé et en émet un nouveau dans la même famille (une famille = une connexion).
+model RefreshToken {
+  id           String        @id @default(uuid(7)) @db.Uuid
+  userId       String        @map("user_id") @db.Uuid
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// Toutes les rotations issues d'une même connexion : révoquées ensemble.
+  familyId     String        @map("family_id") @db.Uuid
+  /// SHA-256 du token, en hexadécimal. Jamais le token lui-même.
+  tokenHash    String        @unique @map("token_hash")
+  expiresAt    DateTime      @map("expires_at") @db.Timestamptz(3)
+  /// Rempli à la rotation : le token ne renouvelle plus, sauf dans le délai de grâce.
+  usedAt       DateTime?     @map("used_at") @db.Timestamptz(3)
+  /// Rempli à la déconnexion, à une réutilisation, ou quand un token orphelin est écarté.
+  revokedAt    DateTime?     @map("revoked_at") @db.Timestamptz(3)
+  /// Le token émis à la rotation, lu pour le délai de grâce.
+  replacedById String?       @unique @map("replaced_by_id") @db.Uuid
+  replacedBy   RefreshToken? @relation("RefreshTokenRotation", fields: [replacedById], references: [id], onDelete: SetNull)
+  replaces     RefreshToken? @relation("RefreshTokenRotation")
+  createdAt    DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([familyId])
+  @@index([userId])
+  @@map("refresh_tokens")
 }

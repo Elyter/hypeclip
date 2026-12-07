@@ -1,5 +1,6 @@
 import { type DynamicModule, Module } from '@nestjs/common'
 
+import { AuthModule } from './auth/auth.module'
 import { type UserServiceConfig } from './config'
 import { ConfigModule } from './config.module'
 import { HealthController } from './health.controller'
@@ -11,7 +12,7 @@ export class AppModule {
   static forRoot(config: UserServiceConfig): DynamicModule {
     return {
       controllers: [HealthController],
-      imports: [ConfigModule.forRoot(config), TokensModule, UsersModule],
+      imports: [ConfigModule.forRoot(config), AuthModule, TokensModule, UsersModule],
       module: AppModule,
     }
   }

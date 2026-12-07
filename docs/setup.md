@@ -3,7 +3,7 @@
 ## Prérequis
 
 - Docker avec Compose v2 (`docker compose version`)
-- Node.js 22.12 ou plus récent, et pnpm via Corepack (`corepack enable`) : la version est fixée dans `packageManager`
+- Node.js 22.22.3 ou plus récent, et pnpm via Corepack (`corepack enable`) : la version est fixée dans `packageManager`
 
 ## Démarrer l'environnement local
 
@@ -81,15 +81,19 @@ Il installe l'app et les packages du workspace dont elle dépend (`--filter @hyp
 
 Chaque service reçoit uniquement ce dont il a besoin, défini dans `docker-compose.yml`, et jamais tout le `.env` : le mot de passe superutilisateur de Postgres et ceux des autres rôles n'entrent dans aucun conteneur applicatif.
 
-| Variable                 | Services               | Exemple                                                                         |
-| ------------------------ | ---------------------- | ------------------------------------------------------------------------------- |
-| `<SERVICE>_PORT`         | tous                   | `USER_SERVICE_PORT=3010`, fixe dans le conteneur                                |
-| `DATABASE_URL`           | ceux qui ont un schéma | `postgresql://identity_svc:identity-dev@postgres:5432/hypeclip?schema=identity` |
-| `JWT_PRIVATE_KEY`        | `user-service`         | clé privée RS256, générée par `pnpm jwt:keys` ([`auth.md`](auth.md))            |
-| `JWT_PUBLIC_KEY`         | `gateway`              | clé publique RS256, générée par `pnpm jwt:keys`                                 |
-| `NATS_URL`               | tous                   | `nats://nats:4222`                                                              |
-| `REDIS_URL`              | tous                   | `redis://:redis-dev@redis:6379`                                                 |
-| `SMTP_HOST`, `SMTP_PORT` | `job-runner`           | `mailpit`, `1025`                                                               |
+| Variable                 | Services                  | Exemple                                                                         |
+| ------------------------ | ------------------------- | ------------------------------------------------------------------------------- |
+| `<SERVICE>_PORT`         | tous                      | `USER_SERVICE_PORT=3010`, fixe dans le conteneur                                |
+| `DATABASE_URL`           | ceux qui ont un schéma    | `postgresql://identity_svc:identity-dev@postgres:5432/hypeclip?schema=identity` |
+| `JWT_PRIVATE_KEY`        | `user-service`            | clé privée RS256, générée par `pnpm jwt:keys` ([`auth.md`](auth.md))            |
+| `JWT_PUBLIC_KEY`         | `gateway`                 | clé publique RS256, générée par `pnpm jwt:keys`                                 |
+| `TWITCH_CLIENT_ID`       | `user-service`, `gateway` | identifiant de l'app Twitch ([`auth.md`](auth.md#connexion-avec-twitch))        |
+| `TWITCH_CLIENT_SECRET`   | `user-service`            | secret de l'app Twitch, jamais transmis à la gateway                            |
+| `TWITCH_REDIRECT_URI`    | `user-service`, `gateway` | `http://localhost:3000/auth/twitch/callback`, déclarée dans la console Twitch   |
+| `FRONT_URL`              | `gateway`                 | `http://localhost:5173`, où revenir après la connexion                          |
+| `NATS_URL`               | tous                      | `nats://nats:4222`                                                              |
+| `REDIS_URL`              | tous                      | `redis://:redis-dev@redis:6379`                                                 |
+| `SMTP_HOST`, `SMTP_PORT` | `job-runner`              | `mailpit`, `1025`                                                               |
 
 En local hors Docker, les mêmes noms s'utilisent avec `localhost` à la place du nom du conteneur.
 
@@ -166,7 +170,7 @@ Les tests vivent à côté du code : `*.spec.ts` pour les apps Nest et les packa
 
 Sur chaque PR vers `develop` ou `main`, la CI (`.github/workflows/`) lance deux checks, tous deux obligatoires pour merger :
 
-- `checks` : Prettier, lint, typecheck, tests avec couverture (Node 22.12). Le rapport est téléchargeable dans l'onglet Actions du run (artefact `coverage`) et résumé dans la page du run.
+- `checks` : Prettier, lint, typecheck, tests avec couverture (Node 22.22.3). Le rapport est téléchargeable dans l'onglet Actions du run (artefact `coverage`) et résumé dans la page du run.
 - `commitlint` : le titre de la PR, qui devient le message du commit de merge, et chaque commit de la PR.
 
 ## Problèmes fréquents
@@ -176,6 +180,7 @@ Sur chaque PR vers `develop` ou `main`, la CI (`.github/workflows/`) lance deux 
 - **Un service tourne avec un ancien code** : relancer avec `--build` (les raccourcis `pnpm stack:dev` et `stack:demo` le font déjà).
 - **Le port 3000 est pris par une gateway lancée avec `pnpm dev`** : arrêter l'une des deux, ou changer `GATEWAY_PORT` dans `.env`.
 - **`JWT_PRIVATE_KEY manquante`** dans les logs de `user-service` : lancer `pnpm jwt:keys`, puis relancer le profil.
+- **`TWITCH_CLIENT_ID manquante`** (ou `TWITCH_CLIENT_SECRET`, `TWITCH_REDIRECT_URI`) dans les logs de `user-service` : renseigner l'app Twitch dans `.env` (voir [`auth.md`](auth.md#connexion-avec-twitch)), puis relancer le profil.
 - **`required variable ... is missing`** : le fichier `.env` manque ou est incomplet. Le recopier depuis `.env.example`.
 - **Le hook `commit-msg` ne se déclenche pas** : relancer `pnpm install` à la racine, qui exécute `husky` et règle `core.hooksPath`.
 - **Le check `commitlint` est rouge** : corriger le titre de la PR suffit, la vérification est relancée. Pour un commit, le réécrire (`git commit --amend` ou `git rebase`) puis pousser.
