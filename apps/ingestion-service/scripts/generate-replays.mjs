@@ -2,7 +2,7 @@
 // Le résultat est déterministe (graine fixe) et versionné dans replays/ : relancer le script
 // ne change rien tant que ce fichier ne change pas. Usage : pnpm replays:generate
 //
-// Format d'un fichier .jsonl : une première ligne d'en-tête {channelId, description}, puis un
+// Format d'un fichier .jsonl : une première ligne d'en-tête {channelId, channelLogin, description}, puis un
 // message par ligne {offsetMs, authorId, text}, triés par offsetMs (millisecondes depuis le début).
 import { mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
@@ -112,6 +112,7 @@ const scenarios = {
   // Chat tranquille : aucun moment fort ne doit en sortir.
   calm: {
     channelId: '900000001',
+    channelLogin: 'replay_calm',
     description: 'Chat calme pendant 10 min (environ 0,5 message par seconde).',
     messages: buildMessages({ chooseMessage: normalMessage, rate: () => 0.5, seed: 1 }),
   },
@@ -119,6 +120,7 @@ const scenarios = {
   // Raid : une autre chaîne envoie ses spectateurs. Beaucoup de comptes différents, textes quasi identiques.
   raid: {
     channelId: '900000004',
+    channelLogin: 'replay_raid',
     description:
       'Raid à 5 min : environ 450 messages en 6 s venus de plus de 200 comptes différents, textes quasi identiques.',
     messages: buildMessages({
@@ -142,6 +144,7 @@ const scenarios = {
   // Montée lente : le débit passe de 2 à 10 msg/s sur 9 min, sans jamais de saut brusque.
   'slow-rise': {
     channelId: '900000003',
+    channelLogin: 'replay_slow_rise',
     description: 'Montée lente : de 2 à 10 messages par seconde sur 9 min, sans pic.',
     messages: buildMessages({
       chooseMessage: (random, second) =>
@@ -156,6 +159,7 @@ const scenarios = {
   // Pic franc : 2 msg/s, puis un pic net à 5 min (jusqu'à 40 msg/s pendant 20 s), puis retour au calme.
   spike: {
     channelId: '900000002',
+    channelLogin: 'replay_spike',
     description:
       'Pic franc à 5 min : de 2 à 40 messages par seconde pendant 20 s, puis retour à 2.',
     messages: buildMessages({
@@ -177,9 +181,11 @@ const scenarios = {
 
 mkdirSync(OUTPUT_DIR, { recursive: true })
 
-for (const [name, { channelId, description, messages }] of Object.entries(scenarios)) {
+for (const [name, { channelId, channelLogin, description, messages }] of Object.entries(
+  scenarios,
+)) {
   const lines = [
-    JSON.stringify({ channelId, description }),
+    JSON.stringify({ channelId, channelLogin, description }),
     ...messages.map(({ authorId, offsetMs, text }) => JSON.stringify({ authorId, offsetMs, text })),
   ]
 

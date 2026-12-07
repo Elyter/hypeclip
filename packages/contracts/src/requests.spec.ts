@@ -11,6 +11,7 @@ import {
   type RequestSubject,
   requestSubjects,
   type ResponsePayload,
+  type User,
 } from './index.js'
 
 const sorted = (values: string[]) => values.toSorted((a, b) => a.localeCompare(b))
@@ -24,6 +25,15 @@ const CLIP: Clip = {
   url: 'https://clips.twitch.tv/AwkwardClipId',
 }
 
+const USER: User = {
+  createdAt: '2026-12-07T09:30:00.000Z',
+  displayName: 'Some_Streamer',
+  id: '019af0c2-6b1e-7c3a-9d4e-0123456789ab',
+  login: 'some_streamer',
+  role: 'viewer',
+  twitchId: '1234',
+}
+
 const samples: {
   [S in RequestSubject]: { request: RequestPayload<S>; response: ResponsePayload<S> }
 } = {
@@ -35,6 +45,7 @@ const samples: {
     },
     response: { clips: [CLIP], nextCursor: 'MjAyNi0xMi0wN1QwOTozMDowMC4wMDBa' },
   },
+  'user.get': { request: { userId: USER.id }, response: { user: USER } },
 }
 
 describe('requestSubjects', () => {
@@ -111,5 +122,23 @@ describe('clip.list', () => {
 
   it('refuse une réponse sans nextCursor', () => {
     expect(() => parseResponse('clip.list', { clips: [] })).toThrow()
+  })
+})
+
+describe('user.get', () => {
+  it('accepte un compte introuvable', () => {
+    expect(parseResponse('user.get', { user: null })).toEqual({ user: null })
+  })
+
+  it("refuse un identifiant qui n'est pas un uuid", () => {
+    expect(() => parseRequest('user.get', { userId: '42' })).toThrow()
+  })
+
+  it('refuse un rôle inconnu', () => {
+    expect(() => parseResponse('user.get', { user: { ...USER, role: 'root' } })).toThrow()
+  })
+
+  it('refuse un identifiant Twitch non numérique', () => {
+    expect(() => parseResponse('user.get', { user: { ...USER, twitchId: 'abc' } })).toThrow()
   })
 })

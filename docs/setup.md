@@ -56,12 +56,14 @@ Chacun répond sur `/health`, utilisé par le healthcheck de Compose. Avec plusi
 
 ## Profils
 
-| Commande          | Ce qui démarre                                                                            |
-| ----------------- | ----------------------------------------------------------------------------------------- |
-| `pnpm stack`      | L'infrastructure : Postgres, Redis, NATS, Mailpit                                         |
-| `pnpm stack:dev`  | L'infrastructure, puis les services applicatifs avec un réplica chacun                    |
-| `pnpm stack:demo` | Comme `dev`, avec plusieurs réplicas par service (sauf la gateway), Prometheus et Grafana |
-| `pnpm stack:down` | Arrête tout, quel que soit le profil, en gardant les données                              |
+| Commande          | Ce qui démarre                                                                                                         |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `pnpm stack`      | L'infrastructure : Postgres, Redis, NATS, Mailpit                                                                      |
+| `pnpm stack:dev`  | Les clés JWT si elles manquent, l'infrastructure, les migrations, puis les services applicatifs avec un réplica chacun |
+| `pnpm stack:demo` | Comme `dev`, avec plusieurs réplicas par service (sauf la gateway), Prometheus et Grafana                              |
+| `pnpm stack:down` | Arrête tout, quel que soit le profil, en gardant les données                                                           |
+
+Avant de démarrer un service qui a un schéma, un service ponctuel `<service>-migrate` applique ses migrations puis s'arrête (pour l'instant `user-service-migrate`) : elles tournent une seule fois, quel que soit le nombre de réplicas. Il utilise l'étape de build de l'image, qui contient la CLI Prisma.
 
 Un profil Compose choisit des services, pas un nombre de réplicas. Les réplicas du profil `demo` sont donc dans `docker-compose.demo.yml`, passé en plus du fichier principal : 3 pour `ingestion-service` (un seul listener par chaîne, à coordonner entre instances), 2 pour les autres. La gateway reste à un réplica, car elle publie un port fixe sur la machine.
 
@@ -79,13 +81,15 @@ Il installe l'app et les packages du workspace dont elle dépend (`--filter @hyp
 
 Chaque service reçoit uniquement ce dont il a besoin, défini dans `docker-compose.yml`, et jamais tout le `.env` : le mot de passe superutilisateur de Postgres et ceux des autres rôles n'entrent dans aucun conteneur applicatif.
 
-| Variable                 | Services               | Exemple                                                         |
-| ------------------------ | ---------------------- | --------------------------------------------------------------- |
-| `<SERVICE>_PORT`         | tous                   | `USER_SERVICE_PORT=3010`, fixe dans le conteneur                |
-| `DATABASE_URL`           | ceux qui ont un schéma | `postgresql://identity_svc:identity-dev@postgres:5432/hypeclip` |
-| `NATS_URL`               | tous                   | `nats://nats:4222`                                              |
-| `REDIS_URL`              | tous                   | `redis://:redis-dev@redis:6379`                                 |
-| `SMTP_HOST`, `SMTP_PORT` | `job-runner`           | `mailpit`, `1025`                                               |
+| Variable                 | Services               | Exemple                                                                         |
+| ------------------------ | ---------------------- | ------------------------------------------------------------------------------- |
+| `<SERVICE>_PORT`         | tous                   | `USER_SERVICE_PORT=3010`, fixe dans le conteneur                                |
+| `DATABASE_URL`           | ceux qui ont un schéma | `postgresql://identity_svc:identity-dev@postgres:5432/hypeclip?schema=identity` |
+| `JWT_PRIVATE_KEY`        | `user-service`         | clé privée RS256, générée par `pnpm jwt:keys` ([`auth.md`](auth.md))            |
+| `JWT_PUBLIC_KEY`         | `gateway`              | clé publique RS256, générée par `pnpm jwt:keys`                                 |
+| `NATS_URL`               | tous                   | `nats://nats:4222`                                                              |
+| `REDIS_URL`              | tous                   | `redis://:redis-dev@redis:6379`                                                 |
+| `SMTP_HOST`, `SMTP_PORT` | `job-runner`           | `mailpit`, `1025`                                                               |
 
 En local hors Docker, les mêmes noms s'utilisent avec `localhost` à la place du nom du conteneur.
 
@@ -127,6 +131,10 @@ Un rôle crée ses tables (migrations) dans son schéma, qui est aussi son `sear
 postgresql://identity_svc:${IDENTITY_DB_PASSWORD}@postgres:5432/hypeclip
 ```
 
+Chaque rôle possède aussi une base vide `<schéma>_shadow`, dont `prisma migrate dev` a besoin pour calculer une nouvelle migration (voir [`auth.md`](auth.md#migrations)). Elle ne sert qu'en développement local.
+
+L'URL donnée à Prisma précise le schéma (`?schema=identity`) : sans lui, Prisma travaille dans `public`, interdit aux rôles.
+
 Pour ajouter un schéma : une ligne `create_schema` dans le script, une variable `<SCHÉMA>_DB_PASSWORD` dans `.env.example` et `docker-compose.yml`, puis une réinitialisation.
 
 ## Commandes utiles
@@ -167,6 +175,7 @@ Sur chaque PR vers `develop` ou `main`, la CI (`.github/workflows/`) lance deux 
 - **Le script d'init ne s'exécute pas** : il ne tourne que sur un volume vide. Après une modification, lancer `docker compose --profile '*' down -v`.
 - **Un service tourne avec un ancien code** : relancer avec `--build` (les raccourcis `pnpm stack:dev` et `stack:demo` le font déjà).
 - **Le port 3000 est pris par une gateway lancée avec `pnpm dev`** : arrêter l'une des deux, ou changer `GATEWAY_PORT` dans `.env`.
+- **`JWT_PRIVATE_KEY manquante`** dans les logs de `user-service` : lancer `pnpm jwt:keys`, puis relancer le profil.
 - **`required variable ... is missing`** : le fichier `.env` manque ou est incomplet. Le recopier depuis `.env.example`.
 - **Le hook `commit-msg` ne se déclenche pas** : relancer `pnpm install` à la racine, qui exécute `husky` et règle `core.hooksPath`.
 - **Le check `commitlint` est rouge** : corriger le titre de la PR suffit, la vérification est relancée. Pour un commit, le réécrire (`git commit --amend` ou `git rebase`) puis pousser.

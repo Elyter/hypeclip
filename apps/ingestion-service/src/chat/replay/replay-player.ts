@@ -80,6 +80,7 @@ export async function playReplay(options: PlayReplayOptions): Promise<number> {
     await onMessage({
       authorId: message.authorId,
       channelId: scenario.channelId,
+      channelLogin: scenario.channelLogin,
       // Le démarrage dans l'identifiant : relancer le même scénario ne rejoue pas les mêmes ids.
       messageId: `${scenarioName}-${startedAt}-${index}`,
       sentAt: new Date(startedAt + message.offsetMs).toISOString(),
