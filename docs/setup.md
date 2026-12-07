@@ -3,7 +3,7 @@
 ## Prérequis
 
 - Docker avec Compose v2 (`docker compose version`)
-- Node.js 22.12 ou plus récent, et pnpm via Corepack (`corepack enable`) : la version est fixée dans `packageManager`
+- Node.js 22.22.3 ou plus récent, et pnpm via Corepack (`corepack enable`) : la version est fixée dans `packageManager`
 
 ## Démarrer l'environnement local
 
@@ -166,7 +166,7 @@ Les tests vivent à côté du code : `*.spec.ts` pour les apps Nest et les packa
 
 Sur chaque PR vers `develop` ou `main`, la CI (`.github/workflows/`) lance deux checks, tous deux obligatoires pour merger :
 
-- `checks` : Prettier, lint, typecheck, tests avec couverture (Node 22.12). Le rapport est téléchargeable dans l'onglet Actions du run (artefact `coverage`) et résumé dans la page du run.
+- `checks` : Prettier, lint, typecheck, tests avec couverture (Node 22.22.3). Le rapport est téléchargeable dans l'onglet Actions du run (artefact `coverage`) et résumé dans la page du run.
 - `commitlint` : le titre de la PR, qui devient le message du commit de merge, et chaque commit de la PR.
 
 ## Problèmes fréquents
