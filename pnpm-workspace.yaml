@@ -1,3 +1,6 @@
 packages:
   - apps/*
   - packages/*
+allowBuilds:
+  # Télémétrie de swagger-ui-dist (dépendance de @nestjs/swagger) : jamais exécutée.
+  '@scarf/scarf': false
