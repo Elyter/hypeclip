@@ -472,7 +472,7 @@ importers:
         specifier: ^5.1.2
         version: 5.1.2(@types/node@22.20.7)(vite@8.4.1(@types/node@22.20.7)(yaml@2.9.1))
       zod:
-        specifier: '*'
+        specifier: ^4.6.7
         version: 4.6.7
 
   packages/eslint:
