@@ -7,6 +7,7 @@ import { ClipCreator } from './clips/clip-creator'
 import { ClipQueueService } from './clips/clip-queue.service'
 import { type ClipServiceConfig } from './config'
 import { HealthController } from './health.controller'
+import { VotesController } from './votes/votes.controller'
 
 const config: ClipServiceConfig = {
   // Le pool Postgres ne se connecte qu'à la première requête : aucune base n'est nécessaire ici.
@@ -31,6 +32,7 @@ describe('AppModule', () => {
     expect(moduleRef.get(HealthController)).toBeInstanceOf(HealthController)
     expect(moduleRef.get(ClipCreator)).toBeInstanceOf(ClipCreator)
     expect(moduleRef.get(ChannelsController)).toBeInstanceOf(ChannelsController)
+    expect(moduleRef.get(VotesController)).toBeInstanceOf(VotesController)
     await moduleRef.close()
   })
 })

@@ -28,14 +28,7 @@ export class PrismaClipFeed implements ClipFeed {
   async listConfirmed({ after, channelLogin, take }: FeedQuery): Promise<Clip[]> {
     const rows = await this.prisma.clip.findMany({
       orderBy: [{ confirmedAt: 'desc' }, { clipId: 'desc' }],
-      select: {
-        channelId: true,
-        channelLogin: true,
-        clipId: true,
-        confirmedAt: true,
-        momentId: true,
-        url: true,
-      },
+      select: CONFIRMED_CLIP_SELECT,
       take,
       where: {
         status: 'confirmed',
@@ -51,19 +44,41 @@ export class PrismaClipFeed implements ClipFeed {
       },
     })
 
-    return rows.map((row) => {
-      if (!row.clipId || !row.confirmedAt || !row.url) {
-        throw new Error(`Clip confirmé incomplet pour le moment ${row.momentId}`)
-      }
+    return rows.map((row) => toConfirmedClip(row))
+  }
+}
 
-      return {
-        channelId: row.channelId,
-        channelLogin: row.channelLogin,
-        clipId: row.clipId,
-        confirmedAt: row.confirmedAt.toISOString(),
-        momentId: row.momentId,
-        url: row.url,
-      }
-    })
+/** Colonnes d'un clip du fil. */
+export const CONFIRMED_CLIP_SELECT = {
+  channelId: true,
+  channelLogin: true,
+  clipId: true,
+  confirmedAt: true,
+  momentId: true,
+  url: true,
+} as const
+
+interface ConfirmedClipRow {
+  channelId: string
+  channelLogin: string
+  clipId: null | string
+  confirmedAt: Date | null
+  momentId: string
+  url: null | string
+}
+
+/** Un clip confirmé a toujours son identifiant, son url et sa date : sinon la ligne est corrompue. */
+export function toConfirmedClip(row: ConfirmedClipRow): Clip {
+  if (!row.clipId || !row.confirmedAt || !row.url) {
+    throw new Error(`Clip confirmé incomplet pour le moment ${row.momentId}`)
+  }
+
+  return {
+    channelId: row.channelId,
+    channelLogin: row.channelLogin,
+    clipId: row.clipId,
+    confirmedAt: row.confirmedAt.toISOString(),
+    momentId: row.momentId,
+    url: row.url,
   }
 }

@@ -1,6 +1,6 @@
 # Création des clips
 
-`clip-service` crée le clip Twitch de chaque moment fort et confirme sa création (US7). Il reçoit `moment.detected` de la détection et publie `clip.confirmed` ou `clip.failed` pour la gateway ([nats.md](nats.md)). Il répond aussi à la requête `clip.list`, qui alimente le fil des clips (T10), et garde la liste des chaînes surveillées (US3).
+`clip-service` crée le clip Twitch de chaque moment fort et confirme sa création (US7). Il reçoit `moment.detected` de la détection et publie `clip.confirmed` ou `clip.failed` pour la gateway ([nats.md](nats.md)). Il répond aussi à la requête `clip.list`, qui alimente le fil des clips (T10), garde la liste des chaînes surveillées (US3) et compte les votes sur les clips (US14).
 
 ## Fil des clips : `clip.list`
 
@@ -20,6 +20,14 @@ La page d'administration ajoute, liste et retire les chaînes surveillées (US3)
 - **Liste** : par login, avec `isLive` lu dans `channels:live` (écrit par le job-runner toutes les 60 s).
 - **Retrait** : la ligne est supprimée. `clip-service` ne touche pas à Redis : la chaîne n'est plus écoutée au prochain rafraîchissement de `cache:channels:watched`, 60 s au plus ([redis.md](redis.md)). Ses clips restent dans le fil.
 - **Erreurs** : une requête hors contrat reçoit `INVALID_REQUEST`. Une panne de Twitch pendant un ajout remonte en erreur RPC, sans rien enregistrer.
+
+## Votes et tendance : `clip.vote`, `clip.trending`
+
+Un utilisateur connecté vote +1 ou -1 sur un clip (US14). La gateway prend son identifiant dans le JWT et appelle `clip.vote` ([nats.md](nats.md)).
+
+- **Un vote par clip** : la clé de `clip_votes` est `(clip_id, user_id)`. Revoter remplace le vote précédent, sans en ajouter un. La réponse donne la somme des votes du clip, `null` si aucun clip confirmé n'a cet identifiant.
+- **Tendance** : parmi les 1000 clips les plus récents confirmés dans les 7 derniers jours, le classement suit `votes / (âge en heures + 2)^1.5`. Un clip récent passe devant un clip plus ancien un peu mieux noté, puis descend en vieillissant. Les 2 h ajoutées à l'âge évitent qu'un clip d'une minute avec un seul vote passe devant tous les autres. À égalité, le plus récent passe d'abord.
+- Le calcul est fait en TypeScript (`src/votes/trending.ts`), à partir de deux requêtes Prisma : les clips récents, puis la somme des votes par clip.
 
 ## Déroulé de la création
 
@@ -65,6 +73,16 @@ Table `clips`, une ligne par moment :
 
 Deux index servent le fil des clips (`clip.list`) : les clips confirmés du plus récent au plus ancien, globalement ou par chaîne.
 
+Table `clip_votes`, une ligne par vote :
+
+| Colonne              | Contenu                                                      |
+| -------------------- | ------------------------------------------------------------ |
+| `clip_id`, `user_id` | Clé : identifiant Twitch du clip et compte de `user-service` |
+| `value`              | +1 ou -1 (contrainte `CHECK`)                                |
+| `voted_at`           | Date du dernier vote                                         |
+
+`user_id` n'a pas de clé étrangère : les comptes sont dans le schéma de `user-service`.
+
 Table `watched_channels`, une ligne par chaîne surveillée :
 
 | Colonne         | Contenu                                     |
@@ -109,7 +127,7 @@ Le token d'accès est renouvelé automatiquement à partir du refresh token (`@h
 ## Tests
 
 ```sh
-pnpm test --project back   # ClipCreator, consommateur, chaînes, configuration et module, sans réseau ni base
+pnpm test --project back   # ClipCreator, consommateur, chaînes, votes, configuration et module, sans réseau ni base
 ```
 
 Twitch, Postgres, Redis et l'horloge sont remplacés par des faux : les 60 s de confirmation passent sans attendre.

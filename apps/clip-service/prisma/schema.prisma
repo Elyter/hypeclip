@@ -60,3 +60,18 @@ model WatchedChannel {
 
   @@map("watched_channels")
 }
+
+/// Le vote d'un utilisateur sur un clip (US14) : un seul par utilisateur et par clip, remplacé
+/// s'il revote.
+model ClipVote {
+  /// Identifiant Twitch du clip (`clips.clip_id`).
+  clipId  String   @map("clip_id")
+  /// Compte de user-service. Pas de clé étrangère : chaque service a son schéma.
+  userId  String   @map("user_id") @db.Uuid
+  /// +1 ou -1, contrainte CHECK dans la migration.
+  value   Int      @db.SmallInt
+  votedAt DateTime @default(now()) @map("voted_at") @db.Timestamptz(3)
+
+  @@id([clipId, userId])
+  @@map("clip_votes")
+}

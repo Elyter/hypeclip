@@ -7,13 +7,21 @@ import { ConfigModule } from './config.module'
 import { HealthController } from './health.controller'
 import { NatsModule } from './nats/nats.module'
 import { RedisModule } from './redis/redis.module'
+import { VotesModule } from './votes/votes.module'
 
 @Module({})
 export class AppModule {
   static forRoot(config: ClipServiceConfig): DynamicModule {
     return {
       controllers: [HealthController],
-      imports: [ConfigModule.forRoot(config), ChannelsModule, ClipsModule, NatsModule, RedisModule],
+      imports: [
+        ConfigModule.forRoot(config),
+        ChannelsModule,
+        ClipsModule,
+        NatsModule,
+        RedisModule,
+        VotesModule,
+      ],
       module: AppModule,
     }
   }
