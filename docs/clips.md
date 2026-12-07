@@ -1,6 +1,6 @@
 # Création des clips
 
-`clip-service` crée le clip Twitch de chaque moment fort et confirme sa création (US7). Il reçoit `moment.detected` de la détection et publie `clip.confirmed` ou `clip.failed` pour la gateway ([nats.md](nats.md)). Il répond aussi à la requête `clip.list`, qui alimente le fil des clips (T10).
+`clip-service` crée le clip Twitch de chaque moment fort et confirme sa création (US7). Il reçoit `moment.detected` de la détection et publie `clip.confirmed` ou `clip.failed` pour la gateway ([nats.md](nats.md)). Il répond aussi à la requête `clip.list`, qui alimente le fil des clips (T10), et garde la liste des chaînes surveillées (US3).
 
 ## Fil des clips : `clip.list`
 
@@ -11,6 +11,15 @@
 - **Dernière page** : le service lit un clip de plus que `limit`. S'il n'y en a pas, `nextCursor` vaut `null`. Une page vide n'a jamais de curseur.
 - **Filtre** : `channelLogin` porte sur le login enregistré à la confirmation du clip. Un streamer qui change de login sur Twitch ne retrouve pas ses anciens clips sous le nouveau ; le filtre passera par l'identifiant de chaîne avec les chaînes surveillées (US3).
 - **Erreurs** : une requête hors contrat ou un curseur illisible reçoit `INVALID_REQUEST` avec le détail (la gateway répond 400).
+
+## Chaînes surveillées : `channel.*`
+
+La page d'administration ajoute, liste et retire les chaînes surveillées (US3) par la gateway, qui vérifie le rôle admin et appelle `channel.add`, `channel.list` et `channel.remove` ([nats.md](nats.md)). Le job-runner lit la même liste avec `channel.list` pour remplir `cache:channels:watched`.
+
+- **Ajout** : un login déjà surveillé répond `already-watched` sans appeler Twitch. Sinon `clip-service` demande le compte à Twitch (`GET /helix/users`, avec le token du bot) : un login inconnu répond `not-found` et rien n'est enregistré. La chaîne est enregistrée sous son identifiant Twitch, qui ne change pas, avec son login et son nom affiché. Au-delà de 500 chaînes, l'ajout répond `limit-reached` : `channel.list` ne pourrait pas toutes les renvoyer.
+- **Liste** : par login, avec `isLive` lu dans `channels:live` (écrit par le job-runner toutes les 60 s).
+- **Retrait** : la ligne est supprimée. `clip-service` ne touche pas à Redis : la chaîne n'est plus écoutée au prochain rafraîchissement de `cache:channels:watched`, 60 s au plus ([redis.md](redis.md)). Ses clips restent dans le fil.
+- **Erreurs** : une requête hors contrat reçoit `INVALID_REQUEST`. Une panne de Twitch pendant un ajout remonte en erreur RPC, sans rien enregistrer.
 
 ## Déroulé de la création
 
@@ -56,6 +65,15 @@ Table `clips`, une ligne par moment :
 
 Deux index servent le fil des clips (`clip.list`) : les clips confirmés du plus récent au plus ancien, globalement ou par chaîne.
 
+Table `watched_channels`, une ligne par chaîne surveillée :
+
+| Colonne         | Contenu                                     |
+| --------------- | ------------------------------------------- |
+| `channel_id`    | Clé : identifiant Twitch (`broadcaster_id`) |
+| `channel_login` | Login, unique                               |
+| `display_name`  | Nom affiché par Twitch                      |
+| `added_at`      | Date d'ajout                                |
+
 Les migrations tournent dans le service Compose `clip-service-migrate`, avant `clip-service`. Après une modification de `prisma/schema.prisma` :
 
 ```sh
@@ -91,7 +109,7 @@ Le token d'accès est renouvelé automatiquement à partir du refresh token (`@h
 ## Tests
 
 ```sh
-pnpm test --project back   # ClipCreator, consommateur, configuration et module, sans réseau ni base
+pnpm test --project back   # ClipCreator, consommateur, chaînes, configuration et module, sans réseau ni base
 ```
 
 Twitch, Postgres, Redis et l'horloge sont remplacés par des faux : les 60 s de confirmation passent sans attendre.

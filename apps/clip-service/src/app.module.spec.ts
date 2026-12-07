@@ -2,6 +2,7 @@ import { Test } from '@nestjs/testing'
 import { describe, expect, it } from 'vitest'
 
 import { AppModule } from './app.module'
+import { ChannelsController } from './channels/channels.controller'
 import { ClipCreator } from './clips/clip-creator'
 import { ClipQueueService } from './clips/clip-queue.service'
 import { type ClipServiceConfig } from './config'
@@ -29,6 +30,7 @@ describe('AppModule', () => {
 
     expect(moduleRef.get(HealthController)).toBeInstanceOf(HealthController)
     expect(moduleRef.get(ClipCreator)).toBeInstanceOf(ClipCreator)
+    expect(moduleRef.get(ChannelsController)).toBeInstanceOf(ChannelsController)
     await moduleRef.close()
   })
 })

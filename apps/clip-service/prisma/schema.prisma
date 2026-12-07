@@ -49,3 +49,14 @@ model Clip {
   @@index([channelLogin, status, confirmedAt(sort: Desc), clipId(sort: Desc)])
   @@map("clips")
 }
+
+/// Une chaîne surveillée (US3), ajoutée depuis la page d'administration.
+model WatchedChannel {
+  /// Identifiant Twitch (broadcaster_id) : il ne change pas, contrairement au login.
+  channelId    String   @id @map("channel_id")
+  channelLogin String   @unique @map("channel_login")
+  displayName  String   @map("display_name")
+  addedAt      DateTime @default(now()) @map("added_at") @db.Timestamptz(3)
+
+  @@map("watched_channels")
+}
