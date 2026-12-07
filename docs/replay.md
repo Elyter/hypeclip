@@ -57,4 +57,6 @@ Chaque message est publié sur `chat.message.received` avec :
 
 À vitesse accélérée, `sentAt` avance plus vite que l'horloge de la machine : les TTL Redis des compteurs ne doivent pas être calculés par rapport à l'heure réelle d'arrivée.
 
+Le replay doit tourner sur **une seule instance** de l'ingestion : chaque réplique rejouerait tout le scénario, et la détection verrait le chat multiplié par le nombre de répliques.
+
 Relancer un replay accéléré repart de l'heure du nouveau démarrage : la chaîne reçoit alors des `sentAt` plus anciens que ceux du replay précédent. Pour rejouer proprement, attendre la fin du replay précédent ou repartir d'un état de détection vide pour cette chaîne.

@@ -6,6 +6,8 @@ import { Inject, Injectable, Logger, type OnApplicationShutdown } from '@nestjs/
 
 import { INGESTION_CONFIG, type IngestionConfig } from '../config/ingestion-config'
 
+const DRAIN_TIMEOUT_MS = 5000
+
 /**
  * Connexion NATS de l'ingestion. Les événements sont publiés en JSON brut, validé par les
  * contrats : pas de ClientProxy Nest, qui enveloppe le message dans { pattern, data }.
@@ -47,7 +49,28 @@ export class NatsService implements OnApplicationShutdown {
 
   async onApplicationShutdown(): Promise<void> {
     this.shuttingDown = true
-    await this.connection?.drain()
+    const connection = this.connection
+
+    if (!connection || connection.isClosed()) {
+      return
+    }
+
+    // Pendant une reconnexion, drain attend le retour de NATS : on le borne pour ne pas bloquer SIGTERM.
+    let timer: NodeJS.Timeout | undefined
+    const timeout = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        reject(new Error(`drain NATS non terminé après ${DRAIN_TIMEOUT_MS} ms`))
+      }, DRAIN_TIMEOUT_MS)
+    })
+
+    try {
+      await Promise.race([connection.drain(), timeout])
+    } catch (error) {
+      this.logger.warn(`Arrêt sans drain complet : ${(error as Error).message}`)
+      await connection.close()
+    } finally {
+      clearTimeout(timer)
+    }
   }
 
   /** Valide le payload avec son contrat, puis le publie. */
@@ -67,6 +90,9 @@ export class NatsService implements OnApplicationShutdown {
     }
 
     this.closedError = error ?? new Error('Connexion NATS fermée')
-    this.logger.error('Connexion NATS fermée : plus aucun message ne sera publié', this.closedError)
+    this.logger.error(
+      'Connexion NATS fermée : plus aucun message ne sera publié',
+      this.closedError.stack,
+    )
   }
 }

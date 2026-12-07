@@ -1,9 +1,9 @@
 import {
+  type BeforeApplicationShutdown,
   Inject,
   Injectable,
   Logger,
   type OnApplicationBootstrap,
-  type OnApplicationShutdown,
 } from '@nestjs/common'
 
 import { INGESTION_CONFIG, type IngestionConfig } from '../config/ingestion-config'
@@ -13,7 +13,7 @@ import { playReplay } from './replay/replay-player'
 
 /** Choisit la source du chat (CHAT_SOURCE) et publie ses messages sur NATS. */
 @Injectable()
-export class ChatSourceService implements OnApplicationBootstrap, OnApplicationShutdown {
+export class ChatSourceService implements BeforeApplicationShutdown, OnApplicationBootstrap {
   private readonly abort = new AbortController()
   private readonly logger = new Logger(ChatSourceService.name)
   private replay: Promise<void> | undefined
@@ -23,6 +23,15 @@ export class ChatSourceService implements OnApplicationBootstrap, OnApplicationS
     @Inject(INGESTION_CONFIG) private readonly config: IngestionConfig,
     private readonly nats: NatsService,
   ) {}
+
+  /**
+   * Avant onApplicationShutdown : Nest vide la connexion NATS (module importé) avant d'appeler ce
+   * service, donc le replay doit être arrêté avant, sinon le prochain publish échoue.
+   */
+  async beforeApplicationShutdown(): Promise<void> {
+    this.abort.abort()
+    await this.replay
+  }
 
   /** Erreur qui a arrêté le replay avant la fin. La santé la remonte. */
   failure(): Error | undefined {
@@ -49,10 +58,6 @@ export class ChatSourceService implements OnApplicationBootstrap, OnApplicationS
     this.replay = this.runReplay(scenario)
   }
 
-  onApplicationShutdown(): void {
-    this.abort.abort()
-  }
-
   /** Se résout quand le replay est terminé ou interrompu. Utile aux tests. */
   async waitForReplay(): Promise<void> {
     await this.replay
@@ -74,7 +79,7 @@ export class ChatSourceService implements OnApplicationBootstrap, OnApplicationS
     } catch (error) {
       this.replayError =
         error instanceof Error ? error : new Error('Le replay a échoué', { cause: error })
-      this.logger.error('Le replay a échoué', error)
+      this.logger.error('Le replay a échoué', this.replayError.stack)
     }
   }
 }

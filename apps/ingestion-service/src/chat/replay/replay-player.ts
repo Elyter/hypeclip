@@ -10,10 +10,20 @@ export interface ReplayClock {
   sleep(ms: number, signal?: AbortSignal): Promise<void>
 }
 
+// Au-delà de 2^31 - 1 ms, un timer Node se déclenche tout de suite : on découpe les longues attentes.
+const MAX_TIMER_MS = 2 ** 31 - 1
+
 export const systemClock: ReplayClock = {
   now: () => Date.now(),
   sleep: async (ms, signal) => {
-    await sleep(ms, undefined, { signal })
+    let remaining = ms
+
+    do {
+      const chunk = Math.min(remaining, MAX_TIMER_MS)
+
+      await sleep(chunk, undefined, { signal })
+      remaining -= chunk
+    } while (remaining > 0)
   },
 }
 

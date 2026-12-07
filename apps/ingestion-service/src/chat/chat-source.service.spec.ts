@@ -66,7 +66,7 @@ describe('ChatSourceService', () => {
     // Au bout du démarrage, le replay (10 min à vitesse réelle) vient à peine de commencer.
     expect(published.length).toBeLessThan(5)
 
-    service.onApplicationShutdown()
+    await service.beforeApplicationShutdown()
     await service.waitForReplay()
   })
 
@@ -74,7 +74,7 @@ describe('ChatSourceService', () => {
     const { published, service } = setup({ replaySpeed: 50 })
 
     await service.onApplicationBootstrap()
-    service.onApplicationShutdown()
+    await service.beforeApplicationShutdown()
     await service.waitForReplay()
 
     expect(published.length).toBeLessThan(284)

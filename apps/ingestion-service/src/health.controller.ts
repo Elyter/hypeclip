@@ -10,7 +10,10 @@ export class HealthController {
     private readonly nats: NatsService,
   ) {}
 
-  /** 503 si l'ingestion s'est arrêtée (NATS fermé, replay en échec) : l'orchestrateur relance le service. */
+  /**
+   * 503 si l'ingestion s'est arrêtée (NATS fermé, replay en échec). L'état ne revient pas à ok :
+   * il faut relancer le service (healthcheck + politique de redémarrage de l'orchestrateur).
+   */
   @Get()
   check() {
     const failure = this.nats.failure() ?? this.chatSource.failure()
