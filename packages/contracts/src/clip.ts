@@ -6,11 +6,11 @@ import { channelIdSchema, channelLoginSchema, timestampSchema } from './common.j
 export const clipConfirmedSchema = z.object({
   channelId: channelIdSchema,
   channelLogin: channelLoginSchema,
-  // Borné pour que le curseur de `clip.list` tienne en 200 caractères. Pire cas : `confirmedAt`
-  // à la microseconde (27 caractères) + un séparateur + 100 caractères de `clipId`, soit 128 octets
-  // et 171 caractères en base64url. Les identifiants Twitch sont ASCII et bien plus courts
-  // (`packages/twitch` les borne déjà à 100).
-  clipId: z.string().min(1).max(100),
+  // Borné, et en ASCII, pour que le curseur de `clip.list` tienne en 200 caractères. Pire cas :
+  // `confirmedAt` à la microseconde (27 caractères) + un séparateur + 100 caractères de `clipId`,
+  // soit 128 octets et 171 caractères en base64url. L'ASCII garantit 1 octet par caractère. Même
+  // règle que `packages/twitch` ; les identifiants Twitch sont bien plus courts.
+  clipId: z.string().regex(/^[\w-]{1,100}$/),
   confirmedAt: timestampSchema,
   momentId: z.uuid(),
   // https vers Twitch uniquement : l'url finit dans un lien du front, `javascript:` et `data:` sont exclus.
