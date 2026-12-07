@@ -1,19 +1,22 @@
 import type { z } from 'zod'
 
 import { clipListRequestSchema, clipListResponseSchema } from './clip.js'
+import { userGetRequestSchema, userGetResponseSchema } from './user.js'
 
 /**
  * Sujets NATS des requêtes (un service demande, un autre répond). Convention :
- * `domaine[.ressource].action`, en minuscules, l'action au présent (`clip.list`), ce qui les
+ * `domaine[.ressource].action`, en minuscules, l'action au présent (`user.get`), ce qui les
  * distingue des événements, au passé. Détail dans docs/nats.md.
  */
 export const requestSubjects = {
   clipList: 'clip.list',
+  userGet: 'user.get',
 } as const
 
 /** Schémas de la requête et de la réponse de chaque sujet. Toute nouvelle requête s'ajoute ici. */
 export const requestContracts = {
   [requestSubjects.clipList]: { request: clipListRequestSchema, response: clipListResponseSchema },
+  [requestSubjects.userGet]: { request: userGetRequestSchema, response: userGetResponseSchema },
 } as const
 
 export type RequestPayload<S extends RequestSubject> = z.infer<

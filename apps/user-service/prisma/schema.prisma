@@ -1,0 +1,36 @@
+// Schéma Postgres `identity`, propriété exclusive de user-service (rôle identity_svc).
+// Après une modification : `pnpm --filter @hypeclip/user-service exec prisma migrate dev --name <nom>`
+// (docs/auth.md).
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "cjs"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+/// Rôle d'un utilisateur : `viewer` à la création du compte, changé par un admin (US2).
+enum Role {
+  admin
+  streamer
+  viewer
+
+  @@map("role")
+}
+
+/// Un compte Hypeclip, créé à la première connexion avec Twitch (US1).
+model User {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  /// Identifiant Twitch (user_id), stable même si le login change.
+  twitchId    String   @unique @map("twitch_id")
+  login       String
+  displayName String   @map("display_name")
+  role        Role     @default(viewer)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("users")
+}

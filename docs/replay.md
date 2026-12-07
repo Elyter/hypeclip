@@ -9,12 +9,12 @@ docker compose up -d --wait nats
 CHAT_SOURCE=replay REPLAY_SCENARIO=spike REPLAY_SPEED=20 pnpm --filter @hypeclip/ingestion-service dev
 ```
 
-| Variable          | Défaut                  | Rôle                                                                                                    |
-| ----------------- | ----------------------- | ------------------------------------------------------------------------------------------------------- |
-| `CHAT_SOURCE`     | _(vide)_                | `replay` pour rejouer un fichier. Vide : le service démarre sans rien ingérer.                          |
-| `REPLAY_SCENARIO` | `spike`                 | Nom du fichier de `apps/ingestion-service/replays/`, sans l'extension.                                  |
-| `REPLAY_SPEED`    | `1`                     | `1` : vitesse réelle. `20` : vingt fois plus vite. Une valeur inférieure à 1 ralentit (minimum `0.01`). |
-| `NATS_URL`        | `nats://127.0.0.1:4222` | Serveur NATS.                                                                                           |
+| Variable          | Défaut                  | Rôle                                                                                                                                                 |
+| ----------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `CHAT_SOURCE`     | _(vide)_                | `replay` pour rejouer un fichier. Vide : le service démarre sans rien ingérer.                                                                       |
+| `REPLAY_SCENARIO` | `spike`                 | Nom du fichier de `apps/ingestion-service/replays/`, sans l'extension.                                                                               |
+| `REPLAY_SPEED`    | `1`                     | `1` : vitesse réelle. `20` : vingt fois plus vite. Minimum `1` : la détection ne supporte pas un chat plus lent que l'horloge (voir `detection.md`). |
+| `NATS_URL`        | `nats://127.0.0.1:4222` | Serveur NATS.                                                                                                                                        |
 
 Le service échoue au démarrage (code 1, message explicite) si la configuration est invalide, si le scénario n'existe pas ou si NATS est injoignable. `/health` répond pendant le replay, qui tourne en arrière-plan. Un `SIGTERM` l'interrompt proprement.
 
@@ -36,7 +36,7 @@ Ces fichiers sont générés par `pnpm --filter @hypeclip/ingestion-service repl
 Un fichier `.jsonl`, une ligne par objet. La première ligne est l'en-tête, les suivantes sont les messages, triés par `offsetMs` :
 
 ```jsonl
-{"channelId":"900000002","description":"Pic franc à 5 min : ..."}
+{"channelId":"900000002","channelLogin":"replay_spike","description":"Pic franc à 5 min : ..."}
 {"authorId":"u022","offsetMs":499,"text":"cette map est trop dure"}
 {"authorId":"u053","offsetMs":537,"text":"GG"}
 ```
@@ -53,7 +53,7 @@ Chaque message est publié sur `chat.message.received` avec :
 
 - `messageId` : `<scénario>-<heure de départ>-<numéro>`, unique même si on rejoue le même scénario.
 - `sentAt` : **le temps enregistré**, pas l'horloge réelle. À vitesse x20, dix minutes de chat portent des dates sur dix minutes alors que le replay dure trente secondes. La détection doit donc compter les messages par seconde d'après `sentAt` : elle voit alors le même débit qu'à vitesse réelle, et un chat calme accéléré ne ressemble pas à un pic.
-- `channelId` : celui du scénario.
+- `channelId` et `channelLogin` : ceux de l'en-tête du scénario (`replay_calm`, `replay_spike`...). Le login accompagne chaque message parce que `moment.detected` l'exige et que la détection n'a pas d'autre moyen de le connaître.
 
 À vitesse accélérée, `sentAt` avance plus vite que l'horloge de la machine : les TTL Redis des compteurs ne doivent pas être calculés par rapport à l'heure réelle d'arrivée.
 

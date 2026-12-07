@@ -21,8 +21,9 @@ Certains services répondent à des requêtes (un appelant attend une réponse).
 | Sujet       | Traité par     | Appelé par | Requête                             | Réponse                                                      |
 | ----------- | -------------- | ---------- | ----------------------------------- | ------------------------------------------------------------ |
 | `clip.list` | `clip-service` | `gateway`  | `{ limit, channelLogin?, cursor? }` | `{ clips, nextCursor }`, `nextCursor` à `null` en fin de fil |
+| `user.get`  | `user-service` | `gateway`  | `{ userId }`                        | `{ user }`, `null` si le compte n'existe pas                 |
 
-Le service qui répond valide la requête avec `parseRequest(sujet, donnée)` ; l'appelant peut valider la réponse avec `parseResponse`. Un service répliqué s'abonne dans un groupe de file NATS (option `queue` du transport NestJS) pour qu'une requête ne soit traitée qu'une fois.
+Le service qui répond valide la requête avec `parseRequest(sujet, donnée)` ; l'appelant peut valider la réponse avec `parseResponse`. Un service répliqué s'abonne dans un groupe de file NATS (option `queue` du transport NestJS) pour qu'une requête ne soit traitée qu'une fois. Détail de `user-service` : [`auth.md`](auth.md).
 
 `clip.list` renvoie une page du fil, du plus récent au plus ancien (`confirmedAt` décroissant, puis `clipId` pour départager deux clips confirmés au même instant). `limit` va de 1 à 50 ; sans `channelLogin`, c'est le fil global. Le filtre porte sur le login de la chaîne, celui de l'url de sa page (`/channels/:login`) : c'est le seul identifiant dont dispose le front. Le curseur est opaque : l'appelant renvoie tel quel le `nextCursor` reçu pour avoir la page suivante, et seul `clip-service` sait le lire (par exemple la position du dernier clip de la page, encodée en base64url). Une pagination par curseur, plutôt que par numéro de page, ne saute ni ne répète de clip quand de nouveaux arrivent entre deux pages.
 
@@ -49,6 +50,7 @@ Pour une requête, avec un client NestJS :
 ```ts
 import { requestSubjects } from '@hypeclip/contracts'
 
+const { user } = await firstValueFrom(client.send(requestSubjects.userGet, { userId }))
 const { clips, nextCursor } = await firstValueFrom(
   client.send(requestSubjects.clipList, { limit: 20 }),
 )
