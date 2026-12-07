@@ -3,4 +3,6 @@ packages:
   - packages/*
 allowBuilds:
   '@prisma/engines': true
+  # Extension native optionnelle de msgpackr (dépendance de bullmq) : il marche sans elle.
+  msgpackr-extract: false
   prisma: true
