@@ -14,6 +14,18 @@ Convention de nommage : `domaine[.ressource].événement`, en minuscules, l'év�
 
 Les identifiants de chaîne sont ceux de Twitch (`broadcaster_id`, des chiffres) et les logins sont en minuscules. Les dates sont en ISO 8601. Le texte d'un message est limité à 500 caractères, comptés en points de code (un emoji vaut 1). L'url d'un clip est en `https` vers `clips.twitch.tv` ou `www.twitch.tv`.
 
+## Requêtes
+
+Certains services répondent à des requêtes (un appelant attend une réponse). Leurs sujets suivent la convention `domaine[.ressource].action`, l'action au présent, ce qui les distingue des événements. Chaque sujet a un schéma pour la requête et un pour la réponse, dans `requestContracts`.
+
+| Sujet       | Traité par     | Appelé par | Requête                             | Réponse                                                      |
+| ----------- | -------------- | ---------- | ----------------------------------- | ------------------------------------------------------------ |
+| `clip.list` | `clip-service` | `gateway`  | `{ limit, channelLogin?, cursor? }` | `{ clips, nextCursor }`, `nextCursor` à `null` en fin de fil |
+
+Le service qui répond valide la requête avec `parseRequest(sujet, donnée)` ; l'appelant peut valider la réponse avec `parseResponse`. Un service répliqué s'abonne dans un groupe de file NATS (option `queue` du transport NestJS) pour qu'une requête ne soit traitée qu'une fois.
+
+`clip.list` renvoie une page du fil, du plus récent au plus ancien (`confirmedAt` décroissant, puis `clipId` pour départager deux clips confirmés au même instant). `limit` va de 1 à 50 ; sans `channelLogin`, c'est le fil global. Le filtre porte sur le login de la chaîne, celui de l'url de sa page (`/channels/:login`) : c'est le seul identifiant dont dispose le front. Le curseur est opaque : l'appelant renvoie tel quel le `nextCursor` reçu pour avoir la page suivante, et seul `clip-service` sait le lire (par exemple la position du dernier clip de la page, encodée en base64url). Une pagination par curseur, plutôt que par numéro de page, ne saute ni ne répète de clip quand de nouveaux arrivent entre deux pages.
+
 ## Utiliser un contrat
 
 ```ts
@@ -32,12 +44,26 @@ Avec un transport NestJS, qui désérialise lui-même le JSON, `parseEvent(sujet
 
 Un service qui utilise le package l'installe dans son `package.json` (`"@hypeclip/contracts": "workspace:*"`) et porte la version de `zod` (4 ou plus : les schémas utilisent `z.iso`, `z.uuid` et `z.url`), déclaré en `peerDependencies` du package.
 
+Pour une requête, avec un client NestJS :
+
+```ts
+import { requestSubjects } from '@hypeclip/contracts'
+
+const { clips, nextCursor } = await firstValueFrom(
+  client.send(requestSubjects.clipList, { limit: 20 }),
+)
+```
+
+Ici le `ClientProxy` convient : il enveloppe la requête, mais c'est un serveur Nest (`@MessagePattern`) qui y répond et la désenveloppe.
+
 ## Ajouter un événement
 
 1. Un schéma dans `packages/contracts/src/` et son type avec `z.infer`.
 2. Le sujet dans `eventSubjects` et le schéma dans `eventContracts` (`events.ts`).
-3. Une entrée dans `samples` de `events.test.ts` : le test échoue s'il en manque une.
+3. Une entrée dans `samples` de `events.spec.ts` : le test échoue s'il en manque une.
 4. Une ligne dans le tableau ci-dessus.
+
+Pour une requête : les schémas dans `packages/contracts/src/`, le sujet dans `requestSubjects` et les schémas dans `requestContracts` (`requests.ts`), un exemple dans `samples` de `requests.spec.ts`, et une ligne dans le tableau des requêtes.
 
 ## Tests
 

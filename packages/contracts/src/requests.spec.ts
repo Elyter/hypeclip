@@ -1,0 +1,115 @@
+import { describe, expect, it } from 'vitest'
+
+import {
+  type Clip,
+  CLIP_LIST_MAX_LIMIT,
+  eventSubjects,
+  parseRequest,
+  parseResponse,
+  requestContracts,
+  type RequestPayload,
+  type RequestSubject,
+  requestSubjects,
+  type ResponsePayload,
+} from './index.js'
+
+const sorted = (values: string[]) => values.toSorted((a, b) => a.localeCompare(b))
+
+const CLIP: Clip = {
+  channelId: '1234',
+  channelLogin: 'some_streamer',
+  clipId: 'AwkwardClipId',
+  confirmedAt: '2026-12-07T09:30:00.000Z',
+  momentId: '3f2a9c10-1111-4222-8333-0123456789ab',
+  url: 'https://clips.twitch.tv/AwkwardClipId',
+}
+
+const samples: {
+  [S in RequestSubject]: { request: RequestPayload<S>; response: ResponsePayload<S> }
+} = {
+  'clip.list': {
+    request: {
+      channelLogin: 'some_streamer',
+      cursor: 'MjAyNi0xMi0wN1QwOTozMDowMC4wMDBa',
+      limit: 20,
+    },
+    response: { clips: [CLIP], nextCursor: 'MjAyNi0xMi0wN1QwOTozMDowMC4wMDBa' },
+  },
+}
+
+describe('requestSubjects', () => {
+  it('a un contrat et un exemple pour chaque sujet', () => {
+    const subjects = sorted(Object.values(requestSubjects))
+
+    expect(sorted(Object.keys(requestContracts))).toEqual(subjects)
+    expect(sorted(Object.keys(samples))).toEqual(subjects)
+  })
+
+  it('suit la convention domaine[.ressource].action', () => {
+    for (const subject of Object.values(requestSubjects)) {
+      expect(subject).toMatch(/^[a-z]+(\.[a-z-]+){1,2}$/)
+    }
+  })
+
+  it("ne réutilise aucun sujet d'événement", () => {
+    const events = new Set<string>(Object.values(eventSubjects))
+
+    for (const subject of Object.values(requestSubjects)) {
+      expect(events.has(subject)).toBe(false)
+    }
+  })
+})
+
+describe.each(Object.keys(samples) as RequestSubject[])('%s', (subject) => {
+  it("accepte la requête et la réponse de l'exemple", () => {
+    const { request, response } = samples[subject]
+
+    expect(parseRequest(subject, request)).toEqual(request)
+    expect(parseResponse(subject, response)).toEqual(response)
+  })
+
+  it('refuse une requête vide', () => {
+    expect(() => parseRequest(subject, {})).toThrow()
+  })
+})
+
+describe('clip.list', () => {
+  it('accepte la première page du fil global : ni chaîne ni curseur', () => {
+    expect(parseRequest('clip.list', { limit: 20 })).toEqual({ limit: 20 })
+  })
+
+  it('accepte la dernière page : pas de curseur suivant', () => {
+    expect(parseResponse('clip.list', { clips: [], nextCursor: null })).toEqual({
+      clips: [],
+      nextCursor: null,
+    })
+  })
+
+  it.each([[0], [CLIP_LIST_MAX_LIMIT + 1], [2.5]])('refuse une taille de page de %s', (limit) => {
+    expect(() => parseRequest('clip.list', { limit })).toThrow()
+  })
+
+  it('refuse un login de chaîne avec des majuscules', () => {
+    expect(() => parseRequest('clip.list', { channelLogin: 'Some_Streamer', limit: 20 })).toThrow()
+  })
+
+  it.each([['a/b'], ['a b'], ['a'.repeat(201)]])('refuse le curseur %s', (cursor) => {
+    expect(() => parseRequest('clip.list', { cursor, limit: 20 })).toThrow()
+  })
+
+  it('refuse une page plus longue que la taille maximale', () => {
+    const clips = Array.from({ length: CLIP_LIST_MAX_LIMIT + 1 }, () => CLIP)
+
+    expect(() => parseResponse('clip.list', { clips, nextCursor: null })).toThrow()
+  })
+
+  it("refuse un clip dont l'url ne mène pas à Twitch", () => {
+    const clip = { ...CLIP, url: 'https://evil.example/AwkwardClipId' }
+
+    expect(() => parseResponse('clip.list', { clips: [clip], nextCursor: null })).toThrow()
+  })
+
+  it('refuse une réponse sans nextCursor', () => {
+    expect(() => parseResponse('clip.list', { clips: [] })).toThrow()
+  })
+})
