@@ -25,3 +25,40 @@ export const clipFailedSchema = z.object({
 })
 
 export type ClipFailed = z.infer<typeof clipFailedSchema>
+
+/** Un clip du fil, tel que `clip-service` le décrit. Pour le POC, ce que porte `clip.confirmed`. */
+export const clipSchema = clipConfirmedSchema
+
+export type Clip = z.infer<typeof clipSchema>
+
+/** Taille maximale d'une page du fil : au-delà, la requête est refusée. */
+export const CLIP_LIST_MAX_LIMIT = 50
+
+/**
+ * Curseur de pagination, opaque pour l'appelant : seul `clip-service` sait le lire. On le
+ * renvoie tel quel pour obtenir la page suivante. Caractères base64url, pour passer dans une url.
+ */
+export const clipCursorSchema = z
+  .string()
+  .regex(/^[\w-]+$/)
+  .max(200)
+
+/**
+ * Requête `clip.list` : une page du fil, du plus récent au plus ancien (`confirmedAt` décroissant,
+ * puis `clipId` pour départager). Sans `channelId`, le fil global ; sans `cursor`, la première page.
+ */
+export const clipListRequestSchema = z.object({
+  channelId: channelIdSchema.optional(),
+  cursor: clipCursorSchema.optional(),
+  limit: z.int().min(1).max(CLIP_LIST_MAX_LIMIT),
+})
+
+export type ClipListRequest = z.infer<typeof clipListRequestSchema>
+
+/** Réponse à `clip.list` : `nextCursor` vaut `null` sur la dernière page. */
+export const clipListResponseSchema = z.object({
+  clips: z.array(clipSchema).max(CLIP_LIST_MAX_LIMIT),
+  nextCursor: clipCursorSchema.nullable(),
+})
+
+export type ClipListResponse = z.infer<typeof clipListResponseSchema>
