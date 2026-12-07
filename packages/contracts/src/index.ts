@@ -9,3 +9,14 @@ export type { EventPayload, EventSubject } from './events.js'
 export { decodeEvent, encodeEvent, eventContracts, eventSubjects, parseEvent } from './events.js'
 export type { MomentDetected } from './moment.js'
 export { momentDetectedSchema } from './moment.js'
+export type { RequestPayload, RequestSubject, ResponsePayload } from './requests.js'
+export { parseRequest, parseResponse, requestContracts, requestSubjects } from './requests.js'
+export type { Role, User, UserGetRequest, UserGetResponse } from './user.js'
+export {
+  roles,
+  roleSchema,
+  twitchUserIdSchema,
+  userGetRequestSchema,
+  userGetResponseSchema,
+  userSchema,
+} from './user.js'
