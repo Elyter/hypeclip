@@ -25,6 +25,11 @@ export interface TwitchClientOptions {
   clientSecret: string
   /** Pour les tests : remplace le fetch global. */
   fetch?: typeof fetch
+  /**
+   * Appelé quand Twitch fait tourner le refresh token, pour que l'app le stocke et le repasse
+   * en `refreshToken` au prochain démarrage. Doit gérer ses propres erreurs.
+   */
+  onRefreshToken?: (refreshToken: string) => void
   /** Refresh token du compte bot, avec le scope clips:edit. */
   refreshToken: string
 }
@@ -39,23 +44,30 @@ interface HelixClip {
   url: string
 }
 
-interface HelixResponse<T> {
-  data: T[]
-}
-
-interface TokenResponse {
-  access_token: string
-  refresh_token: string
-}
-
-/** Réponse en erreur de Twitch. `status` permet à l'appelant de distinguer un refus (403) d'une panne. */
+/**
+ * Échec d'un appel à Twitch. `status` est le statut HTTP renvoyé par Twitch, ou 502 (réponse
+ * illisible), 503 (Twitch injoignable), 504 (pas de réponse à temps).
+ */
 export class TwitchApiError extends Error {
+  /** Délai conseillé par Twitch avant de réessayer, sur un 429 ou un 5xx. */
+  readonly retryAfterMs: number | undefined
+
   constructor(
     readonly status: number,
     message: string,
+    options: { cause?: unknown; retryAfterMs?: number } = {},
   ) {
-    super(message)
+    super(message, { cause: options.cause })
     this.name = 'TwitchApiError'
+    this.retryAfterMs = options.retryAfterMs
+  }
+}
+
+/** Le renouvellement du token a échoué : à distinguer d'un 401 de l'API Helix. */
+export class TwitchAuthError extends TwitchApiError {
+  constructor(status: number, message: string) {
+    super(status, message)
+    this.name = 'TwitchAuthError'
   }
 }
 
@@ -67,29 +79,24 @@ export class TwitchClient {
 
   constructor(private readonly options: TwitchClientOptions) {
     if (!options.clientId || !options.clientSecret || !options.refreshToken) {
-      throw new TypeError('Identifiants Twitch manquants')
+      throw new TwitchInputError('Identifiants Twitch manquants')
     }
 
     this.refreshToken = options.refreshToken
-    this.fetch = options.fetch ?? globalThis.fetch
+    this.fetch = options.fetch ?? globalThis.fetch.bind(globalThis)
   }
 
   /** Lance la création d'un clip. Twitch le traite en asynchrone : le confirmer ensuite avec getClip. */
   async createClip(broadcasterId: string): Promise<CreatedClip> {
     if (!BROADCASTER_ID.test(broadcasterId)) {
-      throw new TypeError('broadcasterId invalide')
+      throw new TwitchInputError('broadcasterId invalide')
     }
 
-    const body = await this.helix<HelixResponse<{ edit_url: string; id: string }>>(
-      'POST',
-      '/clips',
-      {
-        broadcaster_id: broadcasterId,
-      },
-    )
-    const clip = body.data[0]
+    const [clip] = await this.helix<{ edit_url: string; id: string }>('POST', '/clips', {
+      broadcaster_id: broadcasterId,
+    })
 
-    if (!clip) {
+    if (typeof clip?.id !== 'string') {
       throw new TwitchApiError(502, 'Twitch n’a renvoyé aucun clip')
     }
 
@@ -99,11 +106,10 @@ export class TwitchClient {
   /** Renvoie null tant que Twitch n'a pas fini de créer le clip. */
   async getClip(clipId: string): Promise<Clip | null> {
     if (!CLIP_ID.test(clipId)) {
-      throw new TypeError('clipId invalide')
+      throw new TwitchInputError('clipId invalide')
     }
 
-    const body = await this.helix<HelixResponse<HelixClip>>('GET', '/clips', { id: clipId })
-    const clip = body.data[0]
+    const [clip] = await this.helix<HelixClip>('GET', '/clips', { id: clipId })
 
     if (!clip) {
       return null
@@ -133,12 +139,19 @@ export class TwitchClient {
     return this.refreshing
   }
 
-  private async helix<T>(method: string, path: string, params: Record<string, string>): Promise<T> {
+  /** Appelle Helix et renvoie le tableau `data` de la réponse. */
+  private async helix<T>(
+    method: string,
+    path: string,
+    params: Record<string, string>,
+  ): Promise<T[]> {
+    const hadToken = this.accessToken !== undefined
     const token = await this.getAccessToken()
     let response = await this.send(method, path, params, token)
 
-    // Token expiré ou révoqué : on le renouvelle et on réessaie une seule fois.
-    if (response.status === 401) {
+    // Token expiré ou révoqué : on le renouvelle et on réessaie une fois. Si le token vient d'être
+    // obtenu, le 401 a une autre cause (Client-Id, scope) et un nouveau refresh n'y changerait rien.
+    if (response.status === 401 && hadToken) {
       if (this.accessToken === token) {
         this.accessToken = undefined
       }
@@ -147,14 +160,22 @@ export class TwitchClient {
     }
 
     if (!response.ok) {
-      throw new TwitchApiError(response.status, await readErrorMessage(response))
+      throw new TwitchApiError(response.status, await readErrorMessage(response), {
+        retryAfterMs: readRetryAfterMs(response),
+      })
     }
 
-    return (await response.json()) as T
+    const body = await readJson(response)
+
+    if (!isObject(body) || !Array.isArray(body.data)) {
+      throw new TwitchApiError(502, 'Réponse Twitch sans tableau data')
+    }
+
+    return body.data as T[]
   }
 
   private async refresh(): Promise<string> {
-    const response = await this.fetch(TOKEN_URL, {
+    const response = await this.request(TOKEN_URL, {
       body: new URLSearchParams({
         client_id: this.options.clientId,
         client_secret: this.options.clientSecret,
@@ -162,19 +183,43 @@ export class TwitchClient {
         refresh_token: this.refreshToken,
       }),
       method: 'POST',
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     })
 
     if (!response.ok) {
-      throw new TwitchApiError(response.status, 'Renouvellement du token Twitch refusé')
+      throw new TwitchAuthError(response.status, 'Renouvellement du token Twitch refusé')
     }
 
-    const token = (await response.json()) as TokenResponse
-    this.accessToken = token.access_token
-    // Twitch peut changer le refresh token à chaque renouvellement : on garde le dernier.
-    this.refreshToken = token.refresh_token
+    const body = await readJson(response)
 
-    return token.access_token
+    if (
+      !isObject(body) ||
+      !isNonEmptyString(body.access_token) ||
+      !isNonEmptyString(body.refresh_token)
+    ) {
+      throw new TwitchAuthError(502, 'Réponse de renouvellement du token Twitch invalide')
+    }
+
+    this.accessToken = body.access_token
+
+    if (body.refresh_token !== this.refreshToken) {
+      this.refreshToken = body.refresh_token
+      this.options.onRefreshToken?.(body.refresh_token)
+    }
+
+    return body.access_token
+  }
+
+  /** fetch avec timeout, dont les erreurs de transport deviennent des TwitchApiError. */
+  private async request(url: string | URL, init: RequestInit): Promise<Response> {
+    try {
+      return await this.fetch(url, { ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) })
+    } catch (error) {
+      if (error instanceof Error && error.name === 'TimeoutError') {
+        throw new TwitchApiError(504, 'Twitch n’a pas répondu à temps', { cause: error })
+      }
+
+      throw new TwitchApiError(503, 'Twitch injoignable', { cause: error })
+    }
   }
 
   private send(
@@ -186,19 +231,34 @@ export class TwitchClient {
     const url = new URL(HELIX_URL + path)
     url.search = new URLSearchParams(params).toString()
 
-    return this.fetch(url, {
+    return this.request(url, {
       headers: { Authorization: `Bearer ${token}`, 'Client-Id': this.options.clientId },
       method,
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     })
   }
 }
 
+/** Paramètre refusé avant tout appel à Twitch. */
+export class TwitchInputError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'TwitchInputError'
+  }
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
+}
+
 async function readErrorMessage(response: Response): Promise<string> {
   try {
-    const body = (await response.json()) as { message?: unknown }
+    const body: unknown = await response.json()
 
-    if (typeof body.message === 'string') {
+    if (isObject(body) && typeof body.message === 'string') {
       return body.message
     }
   } catch {
@@ -206,4 +266,33 @@ async function readErrorMessage(response: Response): Promise<string> {
   }
 
   return `Twitch a répondu ${response.status}`
+}
+
+async function readJson(response: Response): Promise<unknown> {
+  try {
+    return await response.json()
+  } catch (error) {
+    throw new TwitchApiError(502, 'Réponse Twitch illisible', { cause: error })
+  }
+}
+
+/** Délai avant de réessayer : Retry-After (secondes), sinon Ratelimit-Reset (date Unix) de Helix. */
+function readRetryAfterMs(response: Response): number | undefined {
+  if (response.status !== 429 && response.status < 500) {
+    return undefined
+  }
+
+  const retryAfter = Number(response.headers.get('Retry-After'))
+
+  if (response.headers.has('Retry-After') && Number.isFinite(retryAfter)) {
+    return Math.max(0, retryAfter * 1000)
+  }
+
+  const reset = Number(response.headers.get('Ratelimit-Reset'))
+
+  if (response.headers.has('Ratelimit-Reset') && Number.isFinite(reset)) {
+    return Math.max(0, reset * 1000 - Date.now())
+  }
+
+  return undefined
 }
