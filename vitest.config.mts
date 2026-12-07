@@ -3,6 +3,8 @@ import { defineConfig } from 'vitest/config'
 export default defineConfig({
   test: {
     coverage: {
+      // src/generated : client Prisma, généré.
+      exclude: ['**/src/generated/**'],
       include: ['apps/*/src/**/*.{ts,tsx}', 'packages/*/src/**/*.ts'],
       provider: 'v8',
       reporter: ['text', 'html', 'lcov', 'json-summary'],

@@ -14,6 +14,16 @@ Convention de nommage : `domaine[.ressource].événement`, en minuscules, l'év�
 
 Les identifiants de chaîne sont ceux de Twitch (`broadcaster_id`, des chiffres) et les logins sont en minuscules. Les dates sont en ISO 8601. Le texte d'un message est limité à 500 caractères, comptés en points de code (un emoji vaut 1). L'url d'un clip est en `https` vers `clips.twitch.tv` ou `www.twitch.tv`.
 
+## Requêtes
+
+Certains services répondent à des requêtes (un appelant attend une réponse). Leurs sujets suivent la convention `domaine[.ressource].action`, l'action au présent, ce qui les distingue des événements. Chaque sujet a un schéma pour la requête et un pour la réponse, dans `requestContracts`.
+
+| Sujet      | Traité par     | Appelé par | Requête      | Réponse                                      |
+| ---------- | -------------- | ---------- | ------------ | -------------------------------------------- |
+| `user.get` | `user-service` | `gateway`  | `{ userId }` | `{ user }`, `null` si le compte n'existe pas |
+
+Le service qui répond valide la requête avec `parseRequest(sujet, donnée)` ; l'appelant peut valider la réponse avec `parseResponse`. Un service répliqué s'abonne dans un groupe de file NATS (option `queue` du transport NestJS) pour qu'une requête ne soit traitée qu'une fois. Détail de `user-service` : [`auth.md`](auth.md).
+
 ## Utiliser un contrat
 
 ```ts
@@ -32,12 +42,22 @@ Avec un transport NestJS, qui désérialise lui-même le JSON, `parseEvent(sujet
 
 Un service qui utilise le package l'installe dans son `package.json` (`"@hypeclip/contracts": "workspace:*"`) et porte la version de `zod` (4 ou plus : les schémas utilisent `z.iso`, `z.uuid` et `z.url`), déclaré en `peerDependencies` du package.
 
+Pour une requête, avec un client NestJS :
+
+```ts
+import { requestSubjects } from '@hypeclip/contracts'
+
+const { user } = await firstValueFrom(client.send(requestSubjects.userGet, { userId }))
+```
+
 ## Ajouter un événement
 
 1. Un schéma dans `packages/contracts/src/` et son type avec `z.infer`.
 2. Le sujet dans `eventSubjects` et le schéma dans `eventContracts` (`events.ts`).
-3. Une entrée dans `samples` de `events.test.ts` : le test échoue s'il en manque une.
+3. Une entrée dans `samples` de `events.spec.ts` : le test échoue s'il en manque une.
 4. Une ligne dans le tableau ci-dessus.
+
+Pour une requête : les schémas dans `packages/contracts/src/`, le sujet dans `requestSubjects` et les schémas dans `requestContracts` (`requests.ts`), un exemple dans `samples` de `requests.spec.ts`, et une ligne dans le tableau des requêtes.
 
 ## Tests
 
