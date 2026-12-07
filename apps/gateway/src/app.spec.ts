@@ -48,6 +48,7 @@ async function startGateway({
   const moduleRef = await Test.createTestingModule({
     imports: [
       AppModule.forRoot({
+        corsOrigins: ['http://localhost:5173'],
         frontUrl: 'http://localhost:5173',
         jwtPublicKeys: [keys.publicKey],
         natsUrl: 'nats://127.0.0.1:4222',

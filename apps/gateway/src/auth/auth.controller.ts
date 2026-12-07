@@ -9,6 +9,7 @@ import {
 } from '@hypeclip/contracts'
 import {
   Controller,
+  ForbiddenException,
   Get,
   HttpCode,
   Inject,
@@ -22,14 +23,18 @@ import {
 import {
   ApiCookieAuth,
   ApiExcludeEndpoint,
+  ApiForbiddenResponse,
   ApiFoundResponse,
+  ApiGatewayTimeoutResponse,
   ApiNoContentResponse,
   ApiOkResponse,
   ApiOperation,
   ApiServiceUnavailableResponse,
   ApiTags,
+  ApiTooManyRequestsResponse,
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger'
+import { Throttle } from '@nestjs/throttler'
 import { type Request, type Response } from 'express'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 
@@ -50,7 +55,15 @@ const TWITCH_AUTHORIZE_URL = 'https://id.twitch.tv/oauth2/authorize'
 /** `auth.login` attend deux appels à Twitch (4 s chacun au plus côté user-service). */
 export const LOGIN_TIMEOUT_MS = 10_000
 
+/**
+ * Débit du callback, par adresse IP : chaque callback avec un `state` valide coûte deux appels à
+ * Twitch, et n'importe qui obtient un `state` valide avec `GET /auth/twitch`.
+ */
+export const CALLBACK_RATE_LIMIT = { limit: 10, ttl: 60_000 }
+
 type LoginOutcome = 'cancelled' | 'error'
+
+const FORBIDDEN_ORIGIN = 'Origine non autorisée (GATEWAY_CORS_ORIGINS)'
 
 /**
  * Connexion avec Twitch (US1). La gateway mène l'aller-retour OAuth et pose les cookies ; elle relaie
@@ -73,6 +86,7 @@ export class AuthController {
   /** Retour de Twitch : vérifie le `state`, échange le code par user-service, pose le cookie. */
   @ApiExcludeEndpoint()
   @Get('twitch/callback')
+  @Throttle({ default: CALLBACK_RATE_LIMIT })
   async callback(
     @Query() query: Record<string, unknown>,
     @Req() request: Request,
@@ -125,6 +139,8 @@ export class AuthController {
       return this.backToFront(response, 'error')
     }
 
+    // Ce navigateur avait déjà une session (autre onglet, second clic) : personne ne la tiendra plus.
+    this.revokeReplacedSession(request)
     this.setRefreshCookie(response, session)
     this.backToFront(response)
   }
@@ -158,18 +174,22 @@ export class AuthController {
   }
 
   @ApiCookieAuth(REFRESH_COOKIE)
+  @ApiForbiddenResponse({ description: FORBIDDEN_ORIGIN })
+  @ApiGatewayTimeoutResponse({ description: "user-service n'a pas répondu à temps" })
   @ApiNoContentResponse({ description: 'Session révoquée (ou absente) et cookie effacé' })
   @ApiOperation({
     description: 'Révoque le refresh token du cookie et toute sa famille, puis efface le cookie.',
     summary: 'Se déconnecter',
   })
   @ApiServiceUnavailableResponse({ description: 'user-service ou NATS indisponible' })
+  @ApiTooManyRequestsResponse({ description: 'Trop de requêtes depuis cette adresse' })
   @HttpCode(204)
   @Post('logout')
   async logout(
     @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
   ): Promise<void> {
+    this.checkOrigin(request)
     const token = refreshTokenSchema.safeParse(readCookie(request.headers.cookie, REFRESH_COOKIE))
     // Effacé d'abord : même si la révocation échoue, ce navigateur n'a plus de session.
     this.clearRefreshCookie(response)
@@ -180,6 +200,8 @@ export class AuthController {
   }
 
   @ApiCookieAuth(REFRESH_COOKIE)
+  @ApiForbiddenResponse({ description: FORBIDDEN_ORIGIN })
+  @ApiGatewayTimeoutResponse({ description: "user-service n'a pas répondu à temps" })
   @ApiOkResponse({ standardSchema: authAccessSchema })
   @ApiOperation({
     description:
@@ -187,6 +209,8 @@ export class AuthController {
       'contre un access token de 15 min, et pose le refresh token suivant dans le cookie.',
     summary: 'Renouveler la session',
   })
+  @ApiServiceUnavailableResponse({ description: 'user-service ou NATS indisponible' })
+  @ApiTooManyRequestsResponse({ description: 'Trop de requêtes depuis cette adresse' })
   @ApiUnauthorizedResponse({ description: 'Pas de session, ou session expirée ou révoquée' })
   @HttpCode(200)
   @Post('refresh')
@@ -194,6 +218,7 @@ export class AuthController {
     @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
   ): Promise<AuthAccess> {
+    this.checkOrigin(request)
     const token = refreshTokenSchema.safeParse(readCookie(request.headers.cookie, REFRESH_COOKIE))
 
     if (!token.success) {
@@ -225,8 +250,43 @@ export class AuthController {
     response.redirect(302, url.toString())
   }
 
+  /**
+   * Refuse un `POST /auth/*` venu d'une origine hors de GATEWAY_CORS_ORIGINS. `SameSite=Lax` arrête
+   * les autres sites, pas une autre origine du même site (un autre port de localhost, un autre
+   * sous-domaine) : un simple formulaire pourrait sinon déconnecter l'utilisateur.
+   *
+   * Passent aussi : une requête sans en-tête `Origin` (curl ; un navigateur l'envoie toujours sur
+   * un `POST` cross-origin), et une requête de la gateway elle-même (Swagger sur /docs).
+   */
+  private checkOrigin(request: Request): void {
+    const origin = request.headers.origin
+
+    if (
+      origin === undefined ||
+      this.config.corsOrigins.includes(origin) ||
+      URL.parse(origin)?.host === request.headers.host
+    ) {
+      return
+    }
+
+    throw new ForbiddenException(FORBIDDEN_ORIGIN)
+  }
+
   private clearRefreshCookie(response: Response): void {
     response.clearCookie(REFRESH_COOKIE, cookieOptions(REFRESH_COOKIE_PATH, this.secure))
+  }
+
+  /** Révoque au mieux la session du cookie `hc_refresh` reçu, sans retarder la redirection. */
+  private revokeReplacedSession(request: Request): void {
+    const token = refreshTokenSchema.safeParse(readCookie(request.headers.cookie, REFRESH_COOKIE))
+
+    if (!token.success) {
+      return
+    }
+
+    this.nats.request(requestSubjects.authLogout, { refreshToken: token.data }).catch((error) => {
+      this.logger.warn(`Ancienne session non révoquée : ${(error as Error).message}`)
+    })
   }
 
   private setRefreshCookie(response: Response, session: AuthSession): void {

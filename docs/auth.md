@@ -116,7 +116,7 @@ front                gateway                         user-service               
 - **Le compte** est créé à la première connexion avec le rôle `viewer`. Aux connexions suivantes, `login` et `display_name` sont mis à jour (ils changent sur Twitch) ; le rôle n'est jamais touché.
 - **Le token Twitch** de l'utilisateur est révoqué aussitôt : Hypeclip n'agit pas en son nom sur Twitch.
 - **Aucun token dans une URL** : après le callback, le front obtient son access token par `POST /auth/refresh`.
-- Chaque appel à Twitch a 4 s pour répondre ; la gateway laisse 10 s à `auth.login`. Un code refusé par Twitch (expiré, déjà utilisé) donne `session: null` ; une panne de Twitch, une erreur RPC (502, 503 ou 504 côté gateway).
+- Chaque appel à Twitch a 4 s pour répondre ; la gateway laisse 10 s à `auth.login`. Un code refusé par Twitch (expiré, déjà utilisé) donne `session: null` ; une panne de Twitch, une erreur RPC. Dans les deux cas, la gateway renvoie au front avec `?login=error` et journalise un `warn`.
 
 L'app Twitch est celle du projet ([console Twitch](https://dev.twitch.tv/console/apps)) : y déclarer `TWITCH_REDIRECT_URI` telle quelle dans « OAuth Redirect URLs ».
 
@@ -137,6 +137,7 @@ Limites connues :
 - Une réponse de renouvellement perdue, suivie d'un nouvel essai plus de 30 s après, compte comme une réutilisation : l'utilisateur doit se reconnecter.
 - Pendant les 30 s de grâce, un voleur qui présenterait le token tout juste remplacé obtiendrait une session (le prix du délai de grâce, comme chez Auth0 ou Okta).
 - Les lignes expirées ne sont pas supprimées ; un nettoyage par `job-runner` viendra si la table grossit.
+- L'access token n'est pas révoquable : après la déconnexion, il reste valide jusqu'à son expiration (15 min au plus). Le front l'oublie aussitôt, mais une copie (un autre onglet, un outil) marcherait encore jusque-là.
 
 ### Même site pour le front et la gateway
 

@@ -68,6 +68,7 @@ async function startGateway(
   const moduleRef = await Test.createTestingModule({
     imports: [
       AppModule.forRoot({
+        corsOrigins: [FRONT_URL],
         frontUrl: FRONT_URL,
         jwtPublicKeys: [keys.publicKey],
         natsUrl: 'nats://127.0.0.1:4222',
@@ -84,14 +85,22 @@ async function startGateway(
   await app.listen(0, '127.0.0.1')
   const url = await app.getUrl()
 
-  const call = (path: string, init: RequestInit & { cookie?: string } = {}) =>
+  // `origin: null` : sans en-tête Origin, comme curl.
+  const call = (
+    path: string,
+    {
+      cookie,
+      origin = FRONT_URL,
+      ...init
+    }: RequestInit & { cookie?: string; origin?: null | string } = {},
+  ) =>
     fetch(`${url}${path}`, {
       ...init,
-      headers: { ...(init.cookie ? { cookie: init.cookie } : {}), origin: FRONT_URL },
+      headers: { ...(cookie ? { cookie } : {}), ...(origin === null ? {} : { origin }) },
       redirect: 'manual',
     })
 
-  return { app, call, send }
+  return { app, call, send, url }
 }
 
 describe('routes /auth', () => {
@@ -262,6 +271,43 @@ describe('routes /auth', () => {
       expect(warning()).toMatch(/n’a pas pu échanger le code/)
     })
 
+    it("révoque au mieux l'ancienne session du navigateur, sans bloquer la redirection", async () => {
+      const gateway = await startGateway((subject) =>
+        subject === 'auth.logout'
+          ? throwError(() => new Error('NATS down'))
+          : of({ session: session(NEXT_REFRESH_TOKEN) }),
+      )
+      app = gateway.app
+
+      const response = await gateway.call(`/auth/twitch/callback?code=abc&state=${STATE}`, {
+        cookie: `hc_oauth_state=${STATE}; hc_refresh=${REFRESH_TOKEN}`,
+      })
+
+      expect(response.headers.get('location')).toBe(FRONT_URL)
+      expect(cookies(response).hc_refresh?.value).toBe(NEXT_REFRESH_TOKEN)
+      await vi.waitFor(() => {
+        expect(gateway.send).toHaveBeenCalledWith('auth.logout', { refreshToken: REFRESH_TOKEN })
+      })
+      await vi.waitFor(() => {
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('Ancienne session non révoquée'))
+      })
+    })
+
+    it('limite le callback à 10 requêtes par minute, chacune pouvant coûter deux appels à Twitch', async () => {
+      const gateway = await startGateway()
+      app = gateway.app
+
+      const statuses: number[] = []
+
+      for (let attempt = 0; attempt < 11; attempt++) {
+        const response = await gateway.call('/auth/twitch/callback')
+        statuses.push(response.status)
+      }
+
+      expect(statuses.slice(0, 10)).toEqual(Array.from({ length: 10 }, () => 302))
+      expect(statuses[10]).toBe(429)
+    })
+
     it('user-service en panne → ?login=error, pas une page 5xx', async () => {
       const gateway = await startGateway(() => throwError(() => new Error('NATS down')))
       app = gateway.app
@@ -357,6 +403,53 @@ describe('routes /auth', () => {
       expect(response.headers.get('access-control-allow-origin')).toBe(FRONT_URL)
       expect(response.headers.get('access-control-allow-credentials')).toBe('true')
     })
+
+    it("ne renvoie pas une origine hors de GATEWAY_CORS_ORIGINS dans l'en-tête CORS", async () => {
+      const gateway = await startGateway()
+      app = gateway.app
+
+      const response = await gateway.call('/auth/refresh', {
+        headers: { 'access-control-request-method': 'POST' },
+        method: 'OPTIONS',
+        origin: 'https://evil.example',
+      })
+
+      expect(response.headers.get('access-control-allow-origin')).toBeNull()
+    })
+  })
+
+  describe('origine des POST /auth/*', () => {
+    it.each(['/auth/refresh', '/auth/logout'])(
+      '%s depuis une autre origine du même site → 403, sans appel NATS ni cookie touché',
+      async (path) => {
+        const gateway = await startGateway()
+        app = gateway.app
+
+        const response = await gateway.call(path, {
+          cookie: `hc_refresh=${REFRESH_TOKEN}`,
+          method: 'POST',
+          origin: 'http://localhost:8080',
+        })
+
+        expect(response.status).toBe(403)
+        expect(gateway.send).not.toHaveBeenCalled()
+        expect(cookies(response).hc_refresh).toBeUndefined()
+      },
+    )
+
+    it('passe sans en-tête Origin (curl) et depuis la gateway elle-même (Swagger)', async () => {
+      const gateway = await startGateway(() => of({ revoked: true }))
+      app = gateway.app
+
+      const withoutOrigin = await gateway.call('/auth/logout', { method: 'POST', origin: null })
+      const fromSwagger = await gateway.call('/auth/logout', {
+        method: 'POST',
+        origin: new URL(gateway.url).origin,
+      })
+
+      expect(withoutOrigin.status).toBe(204)
+      expect(fromSwagger.status).toBe(204)
+    })
   })
 
   describe('POST /auth/logout', () => {
@@ -410,6 +503,16 @@ describe('routes /auth', () => {
 
     expect(Object.keys(document.paths)).toEqual(
       expect.arrayContaining(['/auth/twitch', '/auth/refresh', '/auth/logout']),
+    )
+    const responses = (path: string) =>
+      Object.keys(
+        (document.paths[path] as { post: { responses: Record<string, unknown> } }).post.responses,
+      )
+    expect(responses('/auth/refresh')).toEqual(
+      expect.arrayContaining(['200', '401', '403', '429', '503', '504']),
+    )
+    expect(responses('/auth/logout')).toEqual(
+      expect.arrayContaining(['204', '403', '429', '503', '504']),
     )
     expect(document.components.securitySchemes.hc_refresh).toMatchObject({
       in: 'cookie',

@@ -16,7 +16,10 @@ export const RATE_LIMIT = { limit: 100, ttl: 60_000 }
 @Module({})
 export class AppModule {
   static forRoot(
-    config: Pick<GatewayConfig, 'frontUrl' | 'jwtPublicKeys' | 'natsUrl' | 'twitch'>,
+    config: Pick<
+      GatewayConfig,
+      'corsOrigins' | 'frontUrl' | 'jwtPublicKeys' | 'natsUrl' | 'twitch'
+    >,
   ): DynamicModule {
     return {
       controllers: [HealthController, MeController],
@@ -24,7 +27,11 @@ export class AppModule {
         AuthModule.forRoot({ publicKeys: config.jwtPublicKeys }),
         NatsModule.forRoot({ natsUrl: config.natsUrl }),
         ThrottlerModule.forRoot({ throttlers: [{ name: 'default', ...RATE_LIMIT }] }),
-        AuthRoutesModule.forRoot({ frontUrl: config.frontUrl, twitch: config.twitch }),
+        AuthRoutesModule.forRoot({
+          corsOrigins: config.corsOrigins,
+          frontUrl: config.frontUrl,
+          twitch: config.twitch,
+        }),
         ClipsModule,
       ],
       module: AppModule,
