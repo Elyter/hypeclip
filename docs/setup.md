@@ -23,22 +23,22 @@ docker compose --profile demo up -d --wait
 
 Tous les ports sont liés à `127.0.0.1` et se changent dans `.env`.
 
-| Service | Image | Adresse depuis la machine | Adresse entre conteneurs | Rôle |
-| --- | --- | --- | --- | --- |
-| Postgres | `postgres:18-alpine` | `localhost:5432` | `postgres:5432` | Données des services, un schéma par service |
-| Redis | `redis:8.8-alpine` | `localhost:6379` | `redis:6379` | État partagé, queues BullMQ (mot de passe obligatoire) |
-| NATS | `nats:2.15-alpine` | `localhost:4222` | `nats:4222` | Messages entre services, JetStream activé |
-| NATS monitoring | | http://localhost:8222 | `nats:8222` | `/healthz`, `/varz`, `/jsz` |
-| Mailpit | `axllent/mailpit:v1.34` | SMTP `localhost:1025`, interface http://localhost:8025 | `mailpit:1025` | Capture les mails envoyés en local |
-| Prometheus | `prom/prometheus:v3.16.0` | http://localhost:9090 | `prometheus:9090` | Profil `demo` |
-| Grafana | `grafana/grafana:13.3` | http://localhost:3001 | `grafana:3000` | Profil `demo`, identifiants dans `.env` |
+| Service         | Image                     | Adresse depuis la machine                              | Adresse entre conteneurs | Rôle                                                   |
+| --------------- | ------------------------- | ------------------------------------------------------ | ------------------------ | ------------------------------------------------------ |
+| Postgres        | `postgres:18-alpine`      | `localhost:5432`                                       | `postgres:5432`          | Données des services, un schéma par service            |
+| Redis           | `redis:8.8-alpine`        | `localhost:6379`                                       | `redis:6379`             | État partagé, queues BullMQ (mot de passe obligatoire) |
+| NATS            | `nats:2.15-alpine`        | `localhost:4222`                                       | `nats:4222`              | Messages entre services, JetStream activé              |
+| NATS monitoring |                           | http://localhost:8222                                  | `nats:8222`              | `/healthz`, `/varz`, `/jsz`                            |
+| Mailpit         | `axllent/mailpit:v1.34`   | SMTP `localhost:1025`, interface http://localhost:8025 | `mailpit:1025`           | Capture les mails envoyés en local                     |
+| Prometheus      | `prom/prometheus:v3.16.0` | http://localhost:9090                                  | `prometheus:9090`        | Profil `demo`                                          |
+| Grafana         | `grafana/grafana:13.3`    | http://localhost:3001                                  | `grafana:3000`           | Profil `demo`, identifiants dans `.env`                |
 
 ## Profils
 
-| Commande | Ce qui démarre |
-| --- | --- |
-| `docker compose up` | L'infrastructure : Postgres, Redis, NATS, Mailpit |
-| `docker compose --profile dev up` | L'infrastructure, puis les services applicatifs avec un réplica chacun |
+| Commande                           | Ce qui démarre                                                          |
+| ---------------------------------- | ----------------------------------------------------------------------- |
+| `docker compose up`                | L'infrastructure : Postgres, Redis, NATS, Mailpit                       |
+| `docker compose --profile dev up`  | L'infrastructure, puis les services applicatifs avec un réplica chacun  |
 | `docker compose --profile demo up` | Comme `dev`, avec plusieurs réplicas par service, Prometheus et Grafana |
 
 Tant que les apps n'existent pas (T1), `dev` revient au lancement sans profil.
@@ -65,13 +65,13 @@ Un service répliqué ne publie pas de port fixe sur la machine, sinon les répl
 
 Le script `infra/postgres/init/01-schemas.sh` crée un schéma par service, ainsi qu'un rôle `<schéma>_svc` qui en est propriétaire :
 
-| Schéma | Rôle | Service |
-| --- | --- | --- |
-| `identity` | `identity_svc` | `user-service` |
+| Schéma      | Rôle            | Service             |
+| ----------- | --------------- | ------------------- |
+| `identity`  | `identity_svc`  | `user-service`      |
 | `ingestion` | `ingestion_svc` | `ingestion-service` |
 | `detection` | `detection_svc` | `detection-service` |
-| `clip` | `clip_svc` | `clip-service` |
-| `jobs` | `jobs_svc` | `job-runner` |
+| `clip`      | `clip_svc`      | `clip-service`      |
+| `jobs`      | `jobs_svc`      | `job-runner`        |
 
 Un rôle crée ses tables (migrations) dans son schéma, qui est aussi son `search_path`. Les autres schémas lui sont interdits, `public` compris. Chaque service se connecte donc avec son propre rôle, jamais avec le superutilisateur :
 

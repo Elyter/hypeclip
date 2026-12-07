@@ -6,12 +6,12 @@ Projet du module WebService (Ynov).
 
 ## Équipe
 
-| Membre | Rôle | Périmètre |
-| --- | --- | --- |
-| William | Référent technique | `ingestion-service`, `detection-service`, `packages/contracts`, `packages/redis-keys` |
-| César | Product Owner, Référent UX/UI | `front`, `gateway` |
-| Raph | Scrum Master | `clip-service`, `job-runner`, `packages/twitch` |
-| Eliott | Référent DevSecOps | `user-service`, `packages/auth`, CI/CD, infrastructure |
+| Membre  | Rôle                          | Périmètre                                                                             |
+| ------- | ----------------------------- | ------------------------------------------------------------------------------------- |
+| William | Référent technique            | `ingestion-service`, `detection-service`, `packages/contracts`, `packages/redis-keys` |
+| César   | Product Owner, Référent UX/UI | `front`, `gateway`                                                                    |
+| Raph    | Scrum Master                  | `clip-service`, `job-runner`, `packages/twitch`                                       |
+| Eliott  | Référent DevSecOps            | `user-service`, `packages/auth`, CI/CD, infrastructure                                |
 
 ## Architecture
 

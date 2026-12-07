@@ -1,13 +1,13 @@
 name: User story
 description: Une fonctionnalité vue par un utilisateur
-title: "USxx · "
-labels: ["user-story"]
+title: 'USxx · '
+labels: ['user-story']
 body:
   - type: textarea
     id: story
     attributes:
       label: Story
-      description: "En tant que …, je … (afin de …)"
+      description: 'En tant que …, je … (afin de …)'
     validations:
       required: true
   - type: textarea
