@@ -6,8 +6,10 @@
 # il peut y créer ses tables (migrations) mais ne voit pas les schémas des autres.
 #
 # Chaque rôle possède aussi une base `<schéma>_shadow`, vide, dont `prisma migrate dev` a besoin
-# pour calculer une nouvelle migration (le rôle ne peut pas créer de base lui-même). Elle ne sert
-# qu'en développement local : un déploiement n'applique les migrations qu'avec `migrate deploy`.
+# pour calculer une nouvelle migration (le rôle ne peut pas créer de base lui-même). Seul ce rôle
+# peut s'y connecter. Elles ne servent qu'en développement : ce script est fait pour le Postgres de
+# docker-compose.yml, et un environnement déployé qui le rejouerait créerait aussi ces bases, sans
+# usage (les migrations s'y appliquent avec `migrate deploy`, qui n'en a pas besoin).
 set -eu
 
 psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<'SQL'
@@ -27,6 +29,8 @@ CREATE SCHEMA :"schema" AUTHORIZATION :"role";
 ALTER ROLE :"role" SET search_path = :"schema";
 GRANT CONNECT ON DATABASE :"db" TO :"role";
 CREATE DATABASE :"shadow" OWNER :"role";
+-- Une nouvelle base donne CONNECT et TEMP à PUBLIC : les autres rôles n'ont rien à y faire.
+REVOKE ALL ON DATABASE :"shadow" FROM PUBLIC;
 SQL
 }
 

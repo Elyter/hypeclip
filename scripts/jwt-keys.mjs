@@ -9,7 +9,7 @@
 //
 // Écrit en Node, sans dépendance ni shell POSIX : le script marche aussi sous Windows.
 import { generateKeyPairSync } from 'node:crypto'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import process from 'node:process'
 
@@ -68,4 +68,6 @@ if (missing.length > 0) {
 }
 
 writeFileSync(envPath, output.join('\n'))
+// .env contient maintenant la clé privée : lisible par son seul propriétaire (sans effet sous Windows).
+chmodSync(envPath, 0o600)
 console.log('Clés JWT RS256 écrites dans .env (JWT_PRIVATE_KEY, JWT_PUBLIC_KEY).')
