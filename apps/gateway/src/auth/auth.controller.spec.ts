@@ -1,0 +1,374 @@
+import { type AuthSession, type User } from '@hypeclip/contracts'
+import { type INestApplication, Logger } from '@nestjs/common'
+import { Test } from '@nestjs/testing'
+import { type Observable, of, throwError } from 'rxjs'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+
+import { AppModule } from '../app.module'
+import { configureApp } from '../configure-app'
+import { NATS_CLIENT, NatsRequester } from '../nats/nats-requester'
+import { generateTestKeys, type TestKeys } from '../testing/tokens'
+
+const FRONT_URL = 'http://localhost:5173'
+const REDIRECT_URI = 'http://localhost:3000/auth/twitch/callback'
+const REFRESH_TOKEN = 'q7ZAxk2nN5fQ-yZ0bU3c_'.padEnd(43, 'x')
+const NEXT_REFRESH_TOKEN = 'n3xtTok3n-'.padEnd(43, 'y')
+
+const USER: User = {
+  createdAt: '2026-12-07T09:30:00.000Z',
+  displayName: 'Some_Streamer',
+  id: '019af0c2-6b1e-7c3a-9d4e-0123456789ab',
+  login: 'some_streamer',
+  role: 'viewer',
+  twitchId: '1234',
+}
+
+const session = (refreshToken: string): AuthSession => ({
+  accessToken: 'eyJhbGciOiJSUzI1NiJ9.eyJyb2xlIjoidmlld2VyIn0.c2lnbmF0dXJl',
+  accessTokenExpiresAt: new Date(Date.now() + 15 * 60_000).toISOString(),
+  refreshToken,
+  refreshTokenExpiresAt: new Date(Date.now() + 30 * 24 * 3_600_000).toISOString(),
+  user: USER,
+})
+
+let keys: TestKeys
+
+beforeAll(() => {
+  keys = generateTestKeys()
+  Logger.overrideLogger(false)
+})
+
+/** Les cookies posés par la réponse, par nom : la valeur et les attributs. */
+function cookies(response: Response): Record<string, { attributes: string; value: string }> {
+  return Object.fromEntries(
+    response.headers.getSetCookie().map((header) => {
+      const [pair = '', ...attributes] = header.split(';').map((part) => part.trim())
+      const [name = '', value = ''] = pair.split('=')
+
+      return [name, { attributes: attributes.join('; '), value: decodeURIComponent(value) }]
+    }),
+  )
+}
+
+/** La gateway entière sur un port libre ; `reply` donne la réponse du faux client NATS. */
+async function startGateway(
+  reply: (subject: string, payload: unknown) => Observable<unknown> = () => of({}),
+  { redirectUri = REDIRECT_URI } = {},
+) {
+  const send = vi.fn(reply)
+  const moduleRef = await Test.createTestingModule({
+    imports: [
+      AppModule.forRoot({
+        frontUrl: FRONT_URL,
+        jwtPublicKeys: [keys.publicKey],
+        natsUrl: 'nats://127.0.0.1:4222',
+        twitch: { clientId: 'client-id', redirectUri },
+      }),
+    ],
+  })
+    .overrideProvider(NATS_CLIENT)
+    .useValue({ close: vi.fn(), send })
+    .compile()
+  const app = moduleRef.createNestApplication({ logger: false })
+
+  configureApp(app, { corsOrigins: [FRONT_URL] })
+  await app.listen(0, '127.0.0.1')
+  const url = await app.getUrl()
+
+  const call = (path: string, init: RequestInit & { cookie?: string } = {}) =>
+    fetch(`${url}${path}`, {
+      ...init,
+      headers: { ...(init.cookie ? { cookie: init.cookie } : {}), origin: FRONT_URL },
+      redirect: 'manual',
+    })
+
+  return { app, call, send }
+}
+
+describe('routes /auth', () => {
+  let app: INestApplication | undefined
+
+  afterEach(async () => {
+    await app?.close()
+    app = undefined
+  })
+
+  describe('GET /auth/twitch', () => {
+    it('redirige vers Twitch avec un state égal au cookie hc_oauth_state', async () => {
+      const gateway = await startGateway()
+      app = gateway.app
+
+      const response = await gateway.call('/auth/twitch')
+
+      expect(response.status).toBe(302)
+      const location = new URL(response.headers.get('location') ?? '')
+      expect(location.origin + location.pathname).toBe('https://id.twitch.tv/oauth2/authorize')
+      expect(Object.fromEntries(location.searchParams)).toMatchObject({
+        client_id: 'client-id',
+        redirect_uri: REDIRECT_URI,
+        response_type: 'code',
+        scope: '',
+      })
+      const state = cookies(response).hc_oauth_state
+      expect(state?.value).toMatch(/^[\w-]{43}$/)
+      expect(location.searchParams.get('state')).toBe(state?.value)
+      expect(state?.attributes).toMatch(/HttpOnly/)
+      expect(state?.attributes).toMatch(/SameSite=Lax/)
+      expect(state?.attributes).toMatch(/Path=\/auth\/twitch/)
+      expect(state?.attributes).toMatch(/Max-Age=600/)
+    })
+
+    it('tire un state différent à chaque connexion', async () => {
+      const gateway = await startGateway()
+      app = gateway.app
+
+      const first = cookies(await gateway.call('/auth/twitch')).hc_oauth_state?.value
+      const second = cookies(await gateway.call('/auth/twitch')).hc_oauth_state?.value
+
+      expect(first).not.toBe(second)
+    })
+  })
+
+  describe('GET /auth/twitch/callback', () => {
+    const STATE = 'expected-state-value'
+
+    it.each([
+      ['sans state', `?code=abc`, `hc_oauth_state=${STATE}`],
+      ['sans cookie de state', `?code=abc&state=${STATE}`, undefined],
+      [
+        'avec un state différent',
+        `?code=abc&state=tampered-state-value`,
+        `hc_oauth_state=${STATE}`,
+      ],
+      ['avec un state plus court', `?code=abc&state=x`, `hc_oauth_state=${STATE}`],
+    ])(
+      '%s → 302 ?login=error, sans appel NATS ni cookie de session',
+      async (_label, query, cookie) => {
+        const gateway = await startGateway()
+        app = gateway.app
+
+        const response = await gateway.call(`/auth/twitch/callback${query}`, { cookie })
+
+        expect(response.status).toBe(302)
+        expect(response.headers.get('location')).toBe(`${FRONT_URL}/?login=error`)
+        expect(gateway.send).not.toHaveBeenCalled()
+        expect(cookies(response).hc_refresh).toBeUndefined()
+      },
+    )
+
+    it('refus sur Twitch (error=access_denied) → 302 ?login=cancelled', async () => {
+      const gateway = await startGateway()
+      app = gateway.app
+
+      const response = await gateway.call(
+        `/auth/twitch/callback?error=access_denied&error_description=refus&state=${STATE}`,
+        { cookie: `hc_oauth_state=${STATE}` },
+      )
+
+      expect(response.headers.get('location')).toBe(`${FRONT_URL}/?login=cancelled`)
+      expect(gateway.send).not.toHaveBeenCalled()
+    })
+
+    it('session ouverte → cookie hc_refresh, retour au front, state effacé', async () => {
+      const gateway = await startGateway(() => of({ session: session(REFRESH_TOKEN) }))
+      app = gateway.app
+
+      const response = await gateway.call(`/auth/twitch/callback?code=abc&state=${STATE}`, {
+        cookie: `hc_oauth_state=${STATE}`,
+      })
+
+      expect(response.status).toBe(302)
+      expect(response.headers.get('location')).toBe(FRONT_URL)
+      expect(gateway.send).toHaveBeenCalledWith('auth.login', { code: 'abc' })
+      const set = cookies(response)
+      expect(set.hc_refresh?.value).toBe(REFRESH_TOKEN)
+      expect(set.hc_refresh?.attributes).toMatch(/HttpOnly/)
+      expect(set.hc_refresh?.attributes).toMatch(/SameSite=Lax/)
+      expect(set.hc_refresh?.attributes).toMatch(/Path=\/auth(;|$)/)
+      expect(set.hc_refresh?.attributes).not.toMatch(/Secure/)
+      expect(set.hc_oauth_state?.value).toBe('')
+      // Aucun token dans l'URL de retour.
+      expect(response.headers.get('location')).not.toContain(REFRESH_TOKEN)
+    })
+
+    it('laisse 10 s à auth.login, qui attend deux appels à Twitch', async () => {
+      const request = vi.spyOn(NatsRequester.prototype, 'request')
+      const gateway = await startGateway(() => of({ session: session(REFRESH_TOKEN) }))
+      app = gateway.app
+
+      await gateway.call(`/auth/twitch/callback?code=abc&state=${STATE}`, {
+        cookie: `hc_oauth_state=${STATE}`,
+      })
+
+      expect(request).toHaveBeenCalledWith('auth.login', { code: 'abc' }, { timeoutMs: 10_000 })
+      request.mockRestore()
+    })
+
+    it('code refusé (session nulle) → ?login=error, sans cookie de session', async () => {
+      const gateway = await startGateway(() => of({ session: null }))
+      app = gateway.app
+
+      const response = await gateway.call(`/auth/twitch/callback?code=abc&state=${STATE}`, {
+        cookie: `hc_oauth_state=${STATE}`,
+      })
+
+      expect(response.headers.get('location')).toBe(`${FRONT_URL}/?login=error`)
+      expect(cookies(response).hc_refresh).toBeUndefined()
+    })
+
+    it('user-service en panne → ?login=error, pas une page 5xx', async () => {
+      const gateway = await startGateway(() => throwError(() => new Error('NATS down')))
+      app = gateway.app
+
+      const response = await gateway.call(`/auth/twitch/callback?code=abc&state=${STATE}`, {
+        cookie: `hc_oauth_state=${STATE}`,
+      })
+
+      expect(response.status).toBe(302)
+      expect(response.headers.get('location')).toBe(`${FRONT_URL}/?login=error`)
+    })
+
+    it('Secure seulement quand TWITCH_REDIRECT_URI est en https', async () => {
+      const gateway = await startGateway(() => of({ session: session(REFRESH_TOKEN) }), {
+        redirectUri: 'https://api.hypeclip.example/auth/twitch/callback',
+      })
+      app = gateway.app
+
+      const response = await gateway.call(`/auth/twitch/callback?code=abc&state=${STATE}`, {
+        cookie: `hc_oauth_state=${STATE}`,
+      })
+
+      expect(cookies(response).hc_refresh?.attributes).toMatch(/Secure/)
+    })
+  })
+
+  describe('POST /auth/refresh', () => {
+    it('sans cookie → 401, sans appel NATS', async () => {
+      const gateway = await startGateway()
+      app = gateway.app
+
+      const response = await gateway.call('/auth/refresh', { method: 'POST' })
+
+      expect(response.status).toBe(401)
+      expect(gateway.send).not.toHaveBeenCalled()
+    })
+
+    it('session renouvelée → 200 sans refresh token dans le corps, nouveau cookie', async () => {
+      const renewed = session(NEXT_REFRESH_TOKEN)
+      const gateway = await startGateway(() => of({ session: renewed }))
+      app = gateway.app
+
+      const response = await gateway.call('/auth/refresh', {
+        cookie: `hc_refresh=${REFRESH_TOKEN}`,
+        method: 'POST',
+      })
+
+      expect(response.status).toBe(200)
+      expect(gateway.send).toHaveBeenCalledWith('auth.refresh', { refreshToken: REFRESH_TOKEN })
+      const body = (await response.json()) as Record<string, unknown>
+      expect(body).toEqual({
+        accessToken: renewed.accessToken,
+        accessTokenExpiresAt: renewed.accessTokenExpiresAt,
+        user: USER,
+      })
+      expect(JSON.stringify(body)).not.toContain(NEXT_REFRESH_TOKEN)
+      expect(cookies(response).hc_refresh?.value).toBe(NEXT_REFRESH_TOKEN)
+    })
+
+    it('session nulle → 401 et cookie effacé', async () => {
+      const gateway = await startGateway(() => of({ session: null }))
+      app = gateway.app
+
+      const response = await gateway.call('/auth/refresh', {
+        cookie: `hc_refresh=${REFRESH_TOKEN}`,
+        method: 'POST',
+      })
+
+      expect(response.status).toBe(401)
+      expect(cookies(response).hc_refresh?.value).toBe('')
+    })
+
+    it('cookie hors format → 401 et cookie effacé, sans appel NATS', async () => {
+      const gateway = await startGateway()
+      app = gateway.app
+
+      const response = await gateway.call('/auth/refresh', {
+        cookie: 'hc_refresh=pas-un-token',
+        method: 'POST',
+      })
+
+      expect(response.status).toBe(401)
+      expect(cookies(response).hc_refresh?.value).toBe('')
+      expect(gateway.send).not.toHaveBeenCalled()
+    })
+
+    it('autorise le front à envoyer ses cookies (CORS avec credentials)', async () => {
+      const gateway = await startGateway()
+      app = gateway.app
+
+      const response = await gateway.call('/auth/refresh', { method: 'POST' })
+
+      expect(response.headers.get('access-control-allow-origin')).toBe(FRONT_URL)
+      expect(response.headers.get('access-control-allow-credentials')).toBe('true')
+    })
+  })
+
+  describe('POST /auth/logout', () => {
+    it('révoque la session, efface le cookie, 204', async () => {
+      const gateway = await startGateway(() => of({ revoked: true }))
+      app = gateway.app
+
+      const response = await gateway.call('/auth/logout', {
+        cookie: `hc_refresh=${REFRESH_TOKEN}`,
+        method: 'POST',
+      })
+
+      expect(response.status).toBe(204)
+      expect(gateway.send).toHaveBeenCalledWith('auth.logout', { refreshToken: REFRESH_TOKEN })
+      expect(cookies(response).hc_refresh?.value).toBe('')
+    })
+
+    it('sans cookie → 204, sans appel NATS', async () => {
+      const gateway = await startGateway()
+      app = gateway.app
+
+      const response = await gateway.call('/auth/logout', { method: 'POST' })
+
+      expect(response.status).toBe(204)
+      expect(gateway.send).not.toHaveBeenCalled()
+    })
+
+    it('user-service en panne → erreur, mais le cookie est effacé quand même', async () => {
+      const gateway = await startGateway(() => throwError(() => new Error('NATS down')))
+      app = gateway.app
+
+      const response = await gateway.call('/auth/logout', {
+        cookie: `hc_refresh=${REFRESH_TOKEN}`,
+        method: 'POST',
+      })
+
+      expect(response.status).toBe(503)
+      expect(cookies(response).hc_refresh?.value).toBe('')
+    })
+  })
+
+  it('documente les routes /auth dans Swagger, avec le cookie de session', async () => {
+    const gateway = await startGateway()
+    app = gateway.app
+
+    const response = await gateway.call('/docs-json')
+    const document = (await response.json()) as {
+      components: { securitySchemes: Record<string, unknown> }
+      paths: Record<string, unknown>
+    }
+
+    expect(Object.keys(document.paths)).toEqual(
+      expect.arrayContaining(['/auth/twitch', '/auth/refresh', '/auth/logout']),
+    )
+    expect(document.components.securitySchemes.hc_refresh).toMatchObject({
+      in: 'cookie',
+      name: 'hc_refresh',
+      type: 'apiKey',
+    })
+  })
+})

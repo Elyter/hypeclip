@@ -45,8 +45,13 @@ async function startGateway() {
   const moduleRef = await Test.createTestingModule({
     imports: [
       AppModule.forRoot({
+        frontUrl: 'http://localhost:5173',
         jwtPublicKeys: [keys.publicKey],
         natsUrl: 'nats://127.0.0.1:4222',
+        twitch: {
+          clientId: 'client-id',
+          redirectUri: 'http://localhost:3000/auth/twitch/callback',
+        },
       }),
       AdminOnlyModule,
     ],

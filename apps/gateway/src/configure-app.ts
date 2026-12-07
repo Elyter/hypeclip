@@ -8,7 +8,8 @@ export function configureApp(
   app: INestApplication,
   config: Pick<GatewayConfig, 'corsOrigins'>,
 ): void {
-  app.enableCors({ origin: config.corsOrigins })
+  // credentials : le front envoie le cookie de session à /auth/refresh et /auth/logout (US1).
+  app.enableCors({ credentials: true, origin: config.corsOrigins })
   // Valide (et convertit) chaque paramètre déclaré avec un schéma : `@Query({ schema })`.
   // Une valeur invalide reçoit 400 avec le détail des champs.
   app.useGlobalPipes(new StandardSchemaValidationPipe())
