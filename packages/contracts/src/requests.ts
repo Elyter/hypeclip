@@ -7,6 +7,14 @@ import {
   authRefreshRequestSchema,
   authSessionResponseSchema,
 } from './auth.js'
+import {
+  channelAddRequestSchema,
+  channelAddResponseSchema,
+  channelListRequestSchema,
+  channelListResponseSchema,
+  channelRemoveRequestSchema,
+  channelRemoveResponseSchema,
+} from './channel.js'
 import { clipListRequestSchema, clipListResponseSchema } from './clip.js'
 import { userGetRequestSchema, userGetResponseSchema } from './user.js'
 
@@ -19,6 +27,9 @@ export const requestSubjects = {
   authLogin: 'auth.login',
   authLogout: 'auth.logout',
   authRefresh: 'auth.refresh',
+  channelAdd: 'channel.add',
+  channelList: 'channel.list',
+  channelRemove: 'channel.remove',
   clipList: 'clip.list',
   userGet: 'user.get',
 } as const
@@ -36,6 +47,18 @@ export const requestContracts = {
   [requestSubjects.authRefresh]: {
     request: authRefreshRequestSchema,
     response: authSessionResponseSchema,
+  },
+  [requestSubjects.channelAdd]: {
+    request: channelAddRequestSchema,
+    response: channelAddResponseSchema,
+  },
+  [requestSubjects.channelList]: {
+    request: channelListRequestSchema,
+    response: channelListResponseSchema,
+  },
+  [requestSubjects.channelRemove]: {
+    request: channelRemoveRequestSchema,
+    response: channelRemoveResponseSchema,
   },
   [requestSubjects.clipList]: { request: clipListRequestSchema, response: clipListResponseSchema },
   [requestSubjects.userGet]: { request: userGetRequestSchema, response: userGetResponseSchema },
