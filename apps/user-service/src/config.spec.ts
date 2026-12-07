@@ -12,6 +12,9 @@ const { privateKey, publicKey } = generateKeyPairSync('rsa', {
 const env = {
   DATABASE_URL: 'postgresql://identity_svc:secret@localhost:5432/hypeclip?schema=identity',
   JWT_PRIVATE_KEY: Buffer.from(privateKey).toString('base64'),
+  TWITCH_CLIENT_ID: 'abc123clientid',
+  TWITCH_CLIENT_SECRET: 'secret-from-twitch-console',
+  TWITCH_REDIRECT_URI: 'http://localhost:3000/auth/twitch/callback',
 }
 
 describe('loadConfig', () => {
@@ -50,4 +53,30 @@ describe('loadConfig', () => {
   it('refuse la clé publique à la place de la clé privée', () => {
     expect(() => loadConfig({ ...env, JWT_PRIVATE_KEY: publicKey })).toThrow()
   })
+
+  it('lit TWITCH_CLIENT_ID, TWITCH_CLIENT_SECRET et TWITCH_REDIRECT_URI', () => {
+    expect(loadConfig(env).twitch).toEqual({
+      clientId: 'abc123clientid',
+      clientSecret: 'secret-from-twitch-console',
+      redirectUri: 'http://localhost:3000/auth/twitch/callback',
+    })
+  })
+
+  it.each(['TWITCH_CLIENT_ID', 'TWITCH_CLIENT_SECRET', 'TWITCH_REDIRECT_URI'])(
+    'refuse de démarrer sans %s',
+    (name) => {
+      expect(() => loadConfig({ ...env, [name]: ' ' })).toThrow(
+        new RegExp(String.raw`${name}.*docs/auth\.md`),
+      )
+    },
+  )
+
+  it.each(['localhost:3000/auth/twitch/callback', 'ftp://localhost/callback', 'pas une url'])(
+    "refuse une TWITCH_REDIRECT_URI qui n'est pas une URL http(s) : %s",
+    (redirectUri) => {
+      expect(() => loadConfig({ ...env, TWITCH_REDIRECT_URI: redirectUri })).toThrow(
+        /TWITCH_REDIRECT_URI/,
+      )
+    },
+  )
 })
