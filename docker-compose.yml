@@ -1,12 +1,31 @@
 # Environnement local de Hypeclip. Lancement et détails : docs/setup.md
 #
 # Sans profil : l'infrastructure (Postgres, Redis, NATS, Mailpit).
-# Profil `demo` : ajoute le monitoring (Prometheus, Grafana).
-# Les services applicatifs rejoindront les profils `dev` et `demo` une fois les apps créées (T1).
+# Profil `dev` : ajoute les services applicatifs, un réplica chacun.
+# Profil `demo` : ajoute aussi le monitoring (Prometheus, Grafana). Les réplicas multiples
+# viennent de docker-compose.demo.yml, à passer en plus de ce fichier (pnpm stack:demo).
 #
 # Les ports ne sont exposés que sur 127.0.0.1 : rien n'est joignable depuis le réseau local.
 
 name: hypeclip
+
+# Socle commun des services Nest : une image par app (Dockerfile à la racine), lancée après
+# l'infrastructure. Chaque service ne reçoit que ses propres secrets, jamais tout le .env.
+x-app: &app
+  profiles: [dev, demo]
+  restart: unless-stopped
+  init: true
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+    nats:
+      condition: service_healthy
+
+x-urls:
+  nats: &nats-url nats://nats:4222
+  redis: &redis-url redis://:${REDIS_PASSWORD}@redis:6379
 
 services:
   postgres:
@@ -82,6 +101,96 @@ services:
     healthcheck:
       test: [CMD, /mailpit, readyz]
       interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Services applicatifs. Seule la gateway publie un port : les autres sont répliqués en demo
+  # et ne sont joignables que depuis le réseau de Compose (NATS, ou http://<service>:<port>).
+  gateway:
+    <<: *app
+    build: { context: ., args: { APP: gateway } }
+    environment:
+      GATEWAY_PORT: 3000
+      NATS_URL: *nats-url
+      REDIS_URL: *redis-url
+    ports:
+      - 127.0.0.1:${GATEWAY_PORT:-3000}:3000
+    healthcheck:
+      test: [CMD, wget, -qO-, http://127.0.0.1:3000/health]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  user-service:
+    <<: *app
+    build: { context: ., args: { APP: user-service } }
+    environment:
+      USER_SERVICE_PORT: 3010
+      DATABASE_URL: postgresql://identity_svc:${IDENTITY_DB_PASSWORD}@postgres:5432/${POSTGRES_DB:-hypeclip}
+      NATS_URL: *nats-url
+      REDIS_URL: *redis-url
+    healthcheck:
+      test: [CMD, wget, -qO-, http://127.0.0.1:3010/health]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  ingestion-service:
+    <<: *app
+    build: { context: ., args: { APP: ingestion-service } }
+    environment:
+      INGESTION_SERVICE_PORT: 3020
+      DATABASE_URL: postgresql://ingestion_svc:${INGESTION_DB_PASSWORD}@postgres:5432/${POSTGRES_DB:-hypeclip}
+      NATS_URL: *nats-url
+      REDIS_URL: *redis-url
+    healthcheck:
+      test: [CMD, wget, -qO-, http://127.0.0.1:3020/health]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  detection-service:
+    <<: *app
+    build: { context: ., args: { APP: detection-service } }
+    environment:
+      DETECTION_SERVICE_PORT: 3030
+      DATABASE_URL: postgresql://detection_svc:${DETECTION_DB_PASSWORD}@postgres:5432/${POSTGRES_DB:-hypeclip}
+      NATS_URL: *nats-url
+      REDIS_URL: *redis-url
+    healthcheck:
+      test: [CMD, wget, -qO-, http://127.0.0.1:3030/health]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  clip-service:
+    <<: *app
+    build: { context: ., args: { APP: clip-service } }
+    environment:
+      CLIP_SERVICE_PORT: 3040
+      DATABASE_URL: postgresql://clip_svc:${CLIP_DB_PASSWORD}@postgres:5432/${POSTGRES_DB:-hypeclip}
+      NATS_URL: *nats-url
+      REDIS_URL: *redis-url
+    healthcheck:
+      test: [CMD, wget, -qO-, http://127.0.0.1:3040/health]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  job-runner:
+    <<: *app
+    build: { context: ., args: { APP: job-runner } }
+    environment:
+      JOB_RUNNER_PORT: 3050
+      DATABASE_URL: postgresql://jobs_svc:${JOBS_DB_PASSWORD}@postgres:5432/${POSTGRES_DB:-hypeclip}
+      NATS_URL: *nats-url
+      REDIS_URL: *redis-url
+      # Mailpit capture les mails (digest quotidien) : http://localhost:8025
+      SMTP_HOST: mailpit
+      SMTP_PORT: 1025
+    healthcheck:
+      test: [CMD, wget, -qO-, http://127.0.0.1:3050/health]
+      interval: 10s
       timeout: 3s
       retries: 10
 

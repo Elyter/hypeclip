@@ -1,0 +1,18 @@
+# Profil demo : plusieurs réplicas par service, pour montrer la répartition de charge
+# et la coordination entre instances (un seul listener par chaîne, verrous Redis).
+#   docker compose -f docker-compose.yml -f docker-compose.demo.yml --profile demo up -d --wait --build
+# ou : pnpm stack:demo
+#
+# La gateway reste à un réplica : elle publie un port fixe sur la machine.
+
+services:
+  user-service:
+    deploy: { replicas: 2 }
+  ingestion-service:
+    deploy: { replicas: 3 }
+  detection-service:
+    deploy: { replicas: 2 }
+  clip-service:
+    deploy: { replicas: 2 }
+  job-runner:
+    deploy: { replicas: 2 }

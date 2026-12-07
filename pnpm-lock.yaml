@@ -363,6 +363,12 @@ importers:
 
   apps/ingestion-service:
     dependencies:
+      '@hypeclip/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@nats-io/transport-node':
+        specifier: ^3.5.0
+        version: 3.5.0
       '@nestjs/common':
         specifier: ^12.6.3
         version: 12.6.3(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@7.2.0)
@@ -378,6 +384,9 @@ importers:
       rxjs:
         specifier: ^7.8.2
         version: 7.8.2
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
     devDependencies:
       '@hypeclip/eslint':
         specifier: workspace:*
@@ -400,6 +409,9 @@ importers:
       typescript:
         specifier: ~6.0.3
         version: 6.0.3
+      vitest:
+        specifier: ^5.1.2
+        version: 5.1.2(@types/node@22.20.7)(@vitest/coverage-v8@5.1.2)(vite@8.4.1(@types/node@22.20.7)(jiti@2.7.0)(yaml@2.9.1))
 
   apps/job-runner:
     dependencies:
