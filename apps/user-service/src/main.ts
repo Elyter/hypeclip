@@ -1,17 +1,20 @@
 import { NestFactory } from '@nestjs/core'
 
 import { AppModule } from './app.module'
-
-const DEFAULT_PORT = 3010
-// Loopback par défaut : HOST=0.0.0.0 seulement dans les conteneurs.
-const DEFAULT_HOST = '127.0.0.1'
+import { loadConfig } from './config'
+import { natsOptions } from './nats'
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule)
-  // Une variable par service : PORT serait partagé par tous les services lancés depuis le même shell.
-  const port = Number.parseInt(process.env.USER_SERVICE_PORT ?? '', 10) || DEFAULT_PORT
-  const host = process.env.HOST?.trim() || DEFAULT_HOST
-  await app.listen(port, host)
+  const config = loadConfig()
+  const app = await NestFactory.create(AppModule.forRoot(config))
+
+  // Application hybride : microservice NATS pour les autres services, HTTP pour /health.
+  app.connectMicroservice(natsOptions(config.natsUrl), { inheritAppConfig: true })
+  // SIGTERM (docker compose stop) : termine les requêtes en cours puis ferme NATS et Postgres.
+  app.enableShutdownHooks()
+
+  await app.startAllMicroservices()
+  await app.listen(config.port, config.host)
 }
 
 void bootstrap()

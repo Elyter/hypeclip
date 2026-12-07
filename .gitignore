@@ -6,5 +6,7 @@ node_modules
 dist
 build
 coverage
+# Client Prisma, régénéré par `prisma generate` (postinstall des apps).
+**/src/generated/
 *.tsbuildinfo
 .DS_Store
