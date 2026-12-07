@@ -113,6 +113,8 @@ services:
       GATEWAY_PORT: 3000
       NATS_URL: *nats-url
       REDIS_URL: *redis-url
+      # Clé publique RS256 : vérifie les JWT émis par user-service (docs/auth.md).
+      JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY:-}
     ports:
       - 127.0.0.1:${GATEWAY_PORT:-3000}:3000
     healthcheck:
@@ -121,14 +123,40 @@ services:
       timeout: 3s
       retries: 10
 
+  # Applique les migrations Prisma du schéma identity puis s'arrête. Lancé une seule fois avant
+  # user-service, quel que soit son nombre de réplicas. Tourne sur l'étape de build de l'image,
+  # qui contient la CLI Prisma (absente de l'image finale).
+  user-service-migrate:
+    profiles: [dev, demo]
+    build: { context: ., target: build, args: { APP: user-service } }
+    working_dir: /repo/apps/user-service
+    command: [./node_modules/.bin/prisma, migrate, deploy]
+    environment:
+      DATABASE_URL: postgresql://identity_svc:${IDENTITY_DB_PASSWORD}@postgres:5432/${POSTGRES_DB:-hypeclip}?schema=identity
+      PRISMA_HIDE_UPDATE_MESSAGE: 'true'
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   user-service:
     <<: *app
     build: { context: ., args: { APP: user-service } }
     environment:
       USER_SERVICE_PORT: 3010
-      DATABASE_URL: postgresql://identity_svc:${IDENTITY_DB_PASSWORD}@postgres:5432/${POSTGRES_DB:-hypeclip}
+      DATABASE_URL: postgresql://identity_svc:${IDENTITY_DB_PASSWORD}@postgres:5432/${POSTGRES_DB:-hypeclip}?schema=identity
       NATS_URL: *nats-url
       REDIS_URL: *redis-url
+      # Clé privée RS256 : signe les JWT. Aucun autre service ne la reçoit (docs/auth.md).
+      JWT_PRIVATE_KEY: ${JWT_PRIVATE_KEY:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      nats:
+        condition: service_healthy
+      user-service-migrate:
+        condition: service_completed_successfully
     healthcheck:
       test: [CMD, wget, -qO-, http://127.0.0.1:3010/health]
       interval: 10s

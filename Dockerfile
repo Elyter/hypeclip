@@ -21,8 +21,10 @@ RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
     pnpm install --frozen-lockfile --filter "@hypeclip/${APP}..."
 RUN pnpm --filter "@hypeclip/${APP}..." build
 # Copie autonome de l'app : dépendances de prod seulement, packages du workspace inclus.
+# --ignore-scripts : le code est déjà compilé, et le postinstall `prisma generate` échouerait sans
+# la CLI Prisma, qui est une dépendance de dev.
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
-    pnpm --filter "@hypeclip/${APP}" deploy --prod /out
+    pnpm --filter "@hypeclip/${APP}" deploy --prod --ignore-scripts /out
 
 FROM ${NODE_IMAGE} AS runtime
 ENV NODE_ENV=production \
