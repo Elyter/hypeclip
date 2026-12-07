@@ -18,13 +18,16 @@ Les identifiants de chaîne sont ceux de Twitch (`broadcaster_id`, des chiffres)
 
 Certains services répondent à des requêtes (un appelant attend une réponse). Leurs sujets suivent la convention `domaine[.ressource].action`, l'action au présent, ce qui les distingue des événements. Chaque sujet a un schéma pour la requête et un pour la réponse, dans `requestContracts`.
 
-| Sujet          | Traité par     | Appelé par | Requête                             | Réponse                                                                     |
-| -------------- | -------------- | ---------- | ----------------------------------- | --------------------------------------------------------------------------- |
-| `clip.list`    | `clip-service` | `gateway`  | `{ limit, channelLogin?, cursor? }` | `{ clips, nextCursor }`, `nextCursor` à `null` en fin de fil                |
-| `user.get`     | `user-service` | `gateway`  | `{ userId }`                        | `{ user }`, `null` si le compte n'existe pas                                |
-| `auth.login`   | `user-service` | `gateway`  | `{ code }`                          | `{ session }`, `null` si Twitch refuse le code                              |
-| `auth.refresh` | `user-service` | `gateway`  | `{ refreshToken }`                  | `{ session }`, `null` si le token est inconnu, expiré, révoqué ou réutilisé |
-| `auth.logout`  | `user-service` | `gateway`  | `{ refreshToken }`                  | `{ revoked }`, `false` si la session était déjà révoquée ou inconnue        |
+| Sujet            | Traité par     | Appelé par | Requête                             | Réponse                                                                                                                                                                  |
+| ---------------- | -------------- | ---------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `clip.list`      | `clip-service` | `gateway`  | `{ limit, channelLogin?, cursor? }` | `{ clips, nextCursor }`, `nextCursor` à `null` en fin de fil                                                                                                             |
+| `user.get`       | `user-service` | `gateway`  | `{ userId }`                        | `{ user }`, `null` si le compte n'existe pas                                                                                                                             |
+| `auth.login`     | `user-service` | `gateway`  | `{ code }`                          | `{ session }`, `null` si Twitch refuse le code                                                                                                                           |
+| `auth.refresh`   | `user-service` | `gateway`  | `{ refreshToken }`                  | `{ session }`, `null` si le token est inconnu, expiré, révoqué ou réutilisé                                                                                              |
+| `auth.logout`    | `user-service` | `gateway`  | `{ refreshToken }`                  | `{ revoked }`, `false` si la session était déjà révoquée ou inconnue                                                                                                     |
+| `channel.add`    | `clip-service` | `gateway`  | `{ channelLogin }`                  | `{ status, channel }` : `added` ou `already-watched` ; `{ status: 'not-found' }` si Twitch ne connaît pas le login, `{ status: 'limit-reached' }` au-delà de 500 chaînes |
+| `channel.remove` | `clip-service` | `gateway`  | `{ channelId }`                     | `{ removed }`, `false` si la chaîne n'était pas surveillée                                                                                                               |
+| `channel.list`   | `clip-service` | `gateway`  | `{}`                                | `{ channels }` : `channelId`, `channelLogin`, `displayName`, `addedAt`, `isLive` (500 au plus)                                                                           |
 
 Le service qui répond valide la requête avec `parseRequest(sujet, donnée)` ; l'appelant peut valider la réponse avec `parseResponse`. Un service répliqué s'abonne dans un groupe de file NATS (option `queue` du transport NestJS) pour qu'une requête ne soit traitée qu'une fois. Détail de `user-service`, de la session (`accessToken`, `refreshToken`, leurs dates d'expiration et `user`) et de la connexion : [`auth.md`](auth.md).
 

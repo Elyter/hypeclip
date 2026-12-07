@@ -18,8 +18,27 @@ export {
   authSessionSchema,
   refreshTokenSchema,
 } from './auth.js'
-export type { ChannelLiveChanged } from './channel.js'
-export { channelLiveChangedSchema } from './channel.js'
+export type {
+  ChannelAddRequest,
+  ChannelAddResponse,
+  ChannelListRequest,
+  ChannelListResponse,
+  ChannelLiveChanged,
+  ChannelRemoveRequest,
+  ChannelRemoveResponse,
+  WatchedChannel,
+} from './channel.js'
+export {
+  channelAddRequestSchema,
+  channelAddResponseSchema,
+  channelListRequestSchema,
+  channelListResponseSchema,
+  channelLiveChangedSchema,
+  channelRemoveRequestSchema,
+  channelRemoveResponseSchema,
+  WATCHED_CHANNELS_MAX,
+  watchedChannelSchema,
+} from './channel.js'
 export type { ChatMessageReceived } from './chat.js'
 export { chatMessageReceivedSchema } from './chat.js'
 export type { Clip, ClipConfirmed, ClipFailed, ClipListRequest, ClipListResponse } from './clip.js'

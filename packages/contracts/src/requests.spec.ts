@@ -14,6 +14,8 @@ import {
   requestSubjects,
   type ResponsePayload,
   type User,
+  WATCHED_CHANNELS_MAX,
+  type WatchedChannel,
 } from './index.js'
 
 const sorted = (values: string[]) => values.toSorted((a, b) => a.localeCompare(b))
@@ -47,6 +49,16 @@ const SESSION: AuthSession = {
   user: USER,
 }
 
+const CHANNEL: WatchedChannel = {
+  addedAt: '2026-12-07T09:30:00.000Z',
+  channelId: '12345678',
+  channelLogin: 'some_streamer',
+  displayName: 'Some_Streamer',
+}
+
+// Sujets sans paramètre : leur requête est un objet vide.
+const WITHOUT_PARAMS = new Set<RequestSubject>(['channel.list'])
+
 const samples: {
   [S in RequestSubject]: { request: RequestPayload<S>; response: ResponsePayload<S> }
 } = {
@@ -56,6 +68,12 @@ const samples: {
   },
   'auth.logout': { request: { refreshToken: REFRESH_TOKEN }, response: { revoked: true } },
   'auth.refresh': { request: { refreshToken: REFRESH_TOKEN }, response: { session: SESSION } },
+  'channel.add': {
+    request: { channelLogin: CHANNEL.channelLogin },
+    response: { channel: CHANNEL, status: 'added' },
+  },
+  'channel.list': { request: {}, response: { channels: [{ ...CHANNEL, isLive: true }] } },
+  'channel.remove': { request: { channelId: CHANNEL.channelId }, response: { removed: true } },
   'clip.list': {
     request: {
       channelLogin: 'some_streamer',
@@ -98,7 +116,7 @@ describe.each(Object.keys(samples) as RequestSubject[])('%s', (subject) => {
     expect(parseResponse(subject, response)).toEqual(response)
   })
 
-  it('refuse une requête vide', () => {
+  it.skipIf(WITHOUT_PARAMS.has(subject))('refuse une requête vide', () => {
     expect(() => parseRequest(subject, {})).toThrow()
   })
 })
@@ -180,6 +198,53 @@ describe('user.get', () => {
 
   it('refuse un identifiant Twitch non numérique', () => {
     expect(() => parseResponse('user.get', { user: { ...USER, twitchId: 'abc' } })).toThrow()
+  })
+})
+
+describe('channel.*', () => {
+  it('channel.add accepte une chaîne inconnue de Twitch, sans chaîne', () => {
+    expect(parseResponse('channel.add', { status: 'not-found' })).toEqual({ status: 'not-found' })
+  })
+
+  it('channel.add accepte la limite de chaînes atteinte, sans chaîne', () => {
+    const response = { status: 'limit-reached' }
+
+    expect(parseResponse('channel.add', response)).toEqual(response)
+  })
+
+  it('channel.add accepte une chaîne déjà surveillée', () => {
+    const response = { channel: CHANNEL, status: 'already-watched' }
+
+    expect(parseResponse('channel.add', response)).toEqual(response)
+  })
+
+  it('channel.add refuse un statut inconnu ou une chaîne absente', () => {
+    expect(() => parseResponse('channel.add', { channel: CHANNEL, status: 'removed' })).toThrow()
+    expect(() => parseResponse('channel.add', { status: 'added' })).toThrow()
+  })
+
+  it.each([['Some_Streamer'], ['a'.repeat(26)], ['some streamer']])(
+    'channel.add refuse le login %s',
+    (channelLogin) => {
+      expect(() => parseRequest('channel.add', { channelLogin })).toThrow()
+    },
+  )
+
+  it('channel.remove refuse un identifiant non numérique', () => {
+    expect(() => parseRequest('channel.remove', { channelId: 'some_streamer' })).toThrow()
+  })
+
+  it('channel.list refuse un paramètre inattendu', () => {
+    expect(() => parseRequest('channel.list', { channelLogin: 'some_streamer' })).toThrow()
+  })
+
+  it('channel.list refuse plus de 500 chaînes', () => {
+    const channels = Array.from({ length: WATCHED_CHANNELS_MAX + 1 }, () => ({
+      ...CHANNEL,
+      isLive: false,
+    }))
+
+    expect(() => parseResponse('channel.list', { channels })).toThrow()
   })
 })
 
