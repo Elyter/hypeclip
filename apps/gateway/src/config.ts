@@ -6,10 +6,10 @@ const DEFAULT_PORT = 3000
 const DEFAULT_HOST = '127.0.0.1'
 const DEFAULT_NATS_URL = 'nats://127.0.0.1:4222'
 // Le front en dev (Vite).
-const DEFAULT_CORS_ORIGINS = ['http://localhost:5173']
 const DEFAULT_FRONT_URL = 'http://localhost:5173'
 
 export interface GatewayConfig {
+  /** Origines autorisées en CORS : par défaut, celle de `frontUrl`, qui doit toujours en faire partie. */
   corsOrigins: string[]
   /** Où renvoyer le visiteur après la connexion avec Twitch (le front). */
   frontUrl: string
@@ -29,19 +29,18 @@ export interface GatewayConfig {
 
 /**
  * Lit la configuration de la gateway. Lève une erreur, et la gateway ne démarre pas, si
- * JWT_PUBLIC_KEY manque ou contient une clé invalide (clé privée, RSA de moins de 2048 bits), ou
- * si TWITCH_CLIENT_ID ou TWITCH_REDIRECT_URI manque.
+ * JWT_PUBLIC_KEY manque ou contient une clé invalide (clé privée, RSA de moins de 2048 bits), si
+ * TWITCH_CLIENT_ID ou TWITCH_REDIRECT_URI manque, ou si GATEWAY_CORS_ORIGINS n'autorise pas
+ * l'origine de FRONT_URL.
  */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig {
   // Une variable par service : PORT serait partagé par tous les services lancés depuis le même shell.
   const port = Number.parseInt(env.GATEWAY_PORT ?? '', 10) || DEFAULT_PORT
-  const corsOrigins = env.GATEWAY_CORS_ORIGINS?.split(',')
-    .map((origin) => origin.trim())
-    .filter(Boolean)
+  const frontUrl = httpUrl('FRONT_URL', env.FRONT_URL?.trim() || DEFAULT_FRONT_URL)
 
   return {
-    corsOrigins: corsOrigins?.length ? corsOrigins : DEFAULT_CORS_ORIGINS,
-    frontUrl: httpUrl('FRONT_URL', env.FRONT_URL?.trim() || DEFAULT_FRONT_URL),
+    corsOrigins: readCorsOrigins(env, frontUrl),
+    frontUrl,
     host: env.HOST?.trim() || DEFAULT_HOST,
     jwtPublicKeys: readPemsFromEnv('JWT_PUBLIC_KEY', env).map((pem) => loadPublicKey(pem)),
     natsUrl: env.NATS_URL?.trim() || DEFAULT_NATS_URL,
@@ -62,6 +61,31 @@ function httpUrl(name: string, value: string): string {
   }
 
   return value
+}
+
+/**
+ * GATEWAY_CORS_ORIGINS, séparées par des virgules. Par défaut, l'origine de FRONT_URL. Le front doit
+ * pouvoir appeler `POST /auth/refresh` juste après la connexion : une liste qui l'oublie empêche la
+ * gateway de démarrer, plutôt que de laisser le visiteur déconnecté sans aucun log.
+ */
+function readCorsOrigins(env: NodeJS.ProcessEnv, frontUrl: string): string[] {
+  const frontOrigin = new URL(frontUrl).origin
+  const origins = env.GATEWAY_CORS_ORIGINS?.split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean)
+
+  if (!origins?.length) {
+    return [frontOrigin]
+  }
+
+  if (!origins.includes(frontOrigin)) {
+    throw new Error(
+      `GATEWAY_CORS_ORIGINS doit contenir l'origine de FRONT_URL (${frontOrigin}), sinon le front ` +
+        'ne peut pas renouveler la session (docs/gateway.md)',
+    )
+  }
+
+  return origins
 }
 
 /**

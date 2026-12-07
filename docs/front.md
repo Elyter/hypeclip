@@ -32,7 +32,7 @@ Tous les appels HTTP passent par `src/api/` : aucun composant n'appelle `fetch` 
 | `VITE_API_URL`  | Base de la gateway. Par défaut en développement : `http://localhost:3000`. Obligatoire pour un build de production. |
 | `VITE_FAKE_API` | `true` : une fausse gateway en mémoire (`src/api/fake-api.ts`, 65 clips, 400 ms de latence) remplace la vraie.      |
 
-Modèle dans `apps/front/.env.example` (`cp .env.example .env`). En production, la branche de la fausse gateway disparaît du bundle. La gateway doit autoriser l'origine du front en CORS (`GATEWAY_CORS_ORIGINS`, `http://localhost:5173` par défaut).
+Modèle dans `apps/front/.env.example` (`cp .env.example .env`). En production, la branche de la fausse gateway disparaît du bundle. La gateway autorise en CORS l'origine de son `FRONT_URL` (`http://localhost:5173` par défaut) ; `GATEWAY_CORS_ORIGINS` peut en ajouter d'autres.
 
 ## Connexion (US1)
 

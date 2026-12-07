@@ -58,6 +58,7 @@ describe('loadConfig', () => {
   it('lit les variables de la gateway', () => {
     const config = loadConfig({
       ...TWITCH,
+      FRONT_URL: 'https://hypeclip.example',
       GATEWAY_CORS_ORIGINS: 'https://hypeclip.example, http://localhost:4173',
       GATEWAY_PORT: '8080',
       HOST: '0.0.0.0',
@@ -71,6 +72,38 @@ describe('loadConfig', () => {
       natsUrl: 'nats://nats:4222',
       port: 8080,
     })
+  })
+
+  it("autorise par défaut en CORS l'origine de FRONT_URL", () => {
+    const config = loadConfig({
+      ...TWITCH,
+      FRONT_URL: 'http://localhost:4173/',
+      JWT_PUBLIC_KEY: keys.publicKeyEnv,
+    })
+
+    expect(config.corsOrigins).toEqual(['http://localhost:4173'])
+  })
+
+  it("refuse de démarrer si GATEWAY_CORS_ORIGINS n'autorise pas l'origine de FRONT_URL", () => {
+    expect(() =>
+      loadConfig({
+        ...TWITCH,
+        FRONT_URL: 'http://localhost:4173',
+        GATEWAY_CORS_ORIGINS: 'http://localhost:5173',
+        JWT_PUBLIC_KEY: keys.publicKeyEnv,
+      }),
+    ).toThrow("GATEWAY_CORS_ORIGINS doit contenir l'origine de FRONT_URL (http://localhost:4173)")
+  })
+
+  it('accepte FRONT_URL avec un chemin, tant que son origine est dans GATEWAY_CORS_ORIGINS', () => {
+    const config = loadConfig({
+      ...TWITCH,
+      FRONT_URL: 'https://hypeclip.example/app',
+      GATEWAY_CORS_ORIGINS: 'https://hypeclip.example',
+      JWT_PUBLIC_KEY: keys.publicKeyEnv,
+    })
+
+    expect(config.corsOrigins).toEqual(['https://hypeclip.example'])
   })
 
   it('lit la clé publique encodée en base64, comme la produit pnpm jwt:keys', () => {

@@ -14,7 +14,7 @@ front ──HTTP──▶ gateway ──NATS (requête/réponse)──▶ clip-s
 | `HOST`                 | `127.0.0.1`              | `0.0.0.0` dans un conteneur                                                                                                               |
 | `NATS_URL`             | `nats://127.0.0.1:4222`  | Serveur NATS                                                                                                                              |
 | `JWT_PUBLIC_KEY`       | obligatoire              | Clé(s) publique(s) RS256 de `user-service`, PEM ou PEM en base64 (`pnpm jwt:keys`), séparées par des virgules pendant une rotation        |
-| `GATEWAY_CORS_ORIGINS` | `http://localhost:5173`  | Origines autorisées en CORS, séparées par des virgules                                                                                    |
+| `GATEWAY_CORS_ORIGINS` | origine de `FRONT_URL`   | Origines autorisées en CORS, séparées par des virgules. Doit contenir l'origine de `FRONT_URL`                                            |
 | `GATEWAY_SWAGGER`      | voir [Swagger](#swagger) | `true` ou `false` : sert Swagger sur `/docs` et `/docs-json`                                                                              |
 | `TWITCH_CLIENT_ID`     | obligatoire              | Identifiant public de l'app Twitch, pour la redirection vers Twitch ; le secret n'entre jamais dans la gateway                            |
 | `TWITCH_REDIRECT_URI`  | obligatoire              | Le callback, `http://localhost:3000/auth/twitch/callback` en local, déclaré dans la console Twitch. En `https`, les cookies sont `Secure` |
@@ -22,7 +22,7 @@ front ──HTTP──▶ gateway ──NATS (requête/réponse)──▶ clip-s
 
 Pendant une rotation de clés, `JWT_PUBLIC_KEY=<nouvelle>,<ancienne>` : un token est vérifié avec la clé que désigne son `kid`.
 
-La gateway refuse de démarrer si `JWT_PUBLIC_KEY` manque ou contient une clé invalide (clé privée, RSA de moins de 2048 bits), si `TWITCH_CLIENT_ID` ou `TWITCH_REDIRECT_URI` manque, ou si `TWITCH_REDIRECT_URI` ou `FRONT_URL` n'est pas une URL http(s). `pnpm jwt:keys` la crée dans `.env` ; `pnpm stack:dev` le fait s'il le faut (voir [`auth.md`](auth.md)).
+La gateway refuse de démarrer si `JWT_PUBLIC_KEY` manque ou contient une clé invalide (clé privée, RSA de moins de 2048 bits), si `TWITCH_CLIENT_ID` ou `TWITCH_REDIRECT_URI` manque, si `TWITCH_REDIRECT_URI` ou `FRONT_URL` n'est pas une URL http(s), ou si `GATEWAY_CORS_ORIGINS` ne contient pas l'origine de `FRONT_URL` (le front ne pourrait pas renouveler la session juste après la connexion). `pnpm jwt:keys` la crée dans `.env` ; `pnpm stack:dev` le fait s'il le faut (voir [`auth.md`](auth.md)).
 
 ## Routage
 
