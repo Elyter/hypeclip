@@ -1,6 +1,6 @@
 name: Bug
 description: Un comportement qui ne correspond pas à ce qui est attendu
-labels: ["bug"]
+labels: ['bug']
 body:
   - type: textarea
     id: steps
