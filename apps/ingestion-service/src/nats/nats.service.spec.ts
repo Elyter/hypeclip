@@ -4,7 +4,9 @@ import { NatsService } from './nats.service'
 
 const config = {
   chatSource: 'replay',
+  instanceId: 'ing-test',
   natsUrl: 'nats://127.0.0.1:4222',
+  redisUrl: 'redis://127.0.0.1:6379',
   replayScenario: 'calm',
   replaySpeed: 1,
 } as const

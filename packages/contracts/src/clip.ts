@@ -6,7 +6,11 @@ import { channelIdSchema, channelLoginSchema, timestampSchema } from './common.j
 export const clipConfirmedSchema = z.object({
   channelId: channelIdSchema,
   channelLogin: channelLoginSchema,
-  clipId: z.string().min(1),
+  // Borné, et en ASCII, pour que le curseur de `clip.list` tienne en 200 caractères. Pire cas :
+  // `confirmedAt` à la microseconde (27 caractères) + un séparateur + 100 caractères de `clipId`,
+  // soit 128 octets et 171 caractères en base64url. L'ASCII garantit 1 octet par caractère. Même
+  // règle que `packages/twitch` ; les identifiants Twitch sont bien plus courts.
+  clipId: z.string().regex(/^[\w-]{1,100}$/),
   confirmedAt: timestampSchema,
   momentId: z.uuid(),
   // https vers Twitch uniquement : l'url finit dans un lien du front, `javascript:` et `data:` sont exclus.
@@ -44,9 +48,12 @@ export const clipCursorSchema = z
   .max(200)
 
 /**
- * Requête `clip.list` : une page du fil, du plus récent au plus ancien (`confirmedAt` décroissant,
- * puis `clipId` pour départager). Sans `channelLogin`, le fil global ; sans `cursor`, la première
- * page. Le filtre porte sur le login, celui de l'url de la page d'une chaîne (`/channels/:login`).
+ * Requête `clip.list` : une page du fil, du plus récent au plus ancien. Ordre de tri :
+ * `confirmedAt DESC, puis clipId DESC` (`clipId` départage deux clips confirmés au même instant).
+ * Le curseur se compare dans le même sens : la page suivante commence au premier clip strictement
+ * après `(confirmedAt, clipId)` du dernier clip reçu, sinon la pagination saute ou répète des clips.
+ * Sans `channelLogin`, le fil global ; sans `cursor`, la première page. Le filtre porte sur le
+ * login, celui de l'url de la page d'une chaîne (`/channels/:login`).
  */
 export const clipListRequestSchema = z.object({
   channelLogin: channelLoginSchema.optional(),
@@ -56,10 +63,18 @@ export const clipListRequestSchema = z.object({
 
 export type ClipListRequest = z.infer<typeof clipListRequestSchema>
 
-/** Réponse à `clip.list` : `nextCursor` vaut `null` sur la dernière page. */
-export const clipListResponseSchema = z.object({
-  clips: z.array(clipSchema).max(CLIP_LIST_MAX_LIMIT),
-  nextCursor: clipCursorSchema.nullable(),
-})
+/**
+ * Réponse à `clip.list` : `nextCursor` vaut `null` sur la dernière page. Une page vide est toujours
+ * la dernière : avec un curseur, un client qui boucle jusqu'à `null` redemanderait sans fin.
+ */
+export const clipListResponseSchema = z
+  .object({
+    clips: z.array(clipSchema).max(CLIP_LIST_MAX_LIMIT),
+    nextCursor: clipCursorSchema.nullable(),
+  })
+  .refine((page) => page.clips.length > 0 || page.nextCursor === null, {
+    message: 'Une page vide ne peut pas avoir de curseur suivant',
+    path: ['nextCursor'],
+  })
 
 export type ClipListResponse = z.infer<typeof clipListResponseSchema>

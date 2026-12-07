@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  authAccessSchema,
+  type AuthSession,
   type Clip,
   CLIP_LIST_MAX_LIMIT,
   eventSubjects,
@@ -34,9 +36,26 @@ const USER: User = {
   twitchId: '1234',
 }
 
+// 43 caractères base64url, comme un vrai refresh token.
+const REFRESH_TOKEN = 'q7ZAxk2nN5fQ-yZ0bU3c_'.padEnd(43, 'x')
+
+const SESSION: AuthSession = {
+  accessToken: 'eyJhbGciOiJSUzI1NiJ9.eyJyb2xlIjoidmlld2VyIn0.c2lnbmF0dXJl',
+  accessTokenExpiresAt: '2026-12-07T09:45:00.000Z',
+  refreshToken: REFRESH_TOKEN,
+  refreshTokenExpiresAt: '2027-01-06T09:30:00.000Z',
+  user: USER,
+}
+
 const samples: {
   [S in RequestSubject]: { request: RequestPayload<S>; response: ResponsePayload<S> }
 } = {
+  'auth.login': {
+    request: { code: 'gulfwdmys5lsm6qyz4xiz9q32l10' },
+    response: { session: SESSION },
+  },
+  'auth.logout': { request: { refreshToken: REFRESH_TOKEN }, response: { revoked: true } },
+  'auth.refresh': { request: { refreshToken: REFRESH_TOKEN }, response: { session: SESSION } },
   'clip.list': {
     request: {
       channelLogin: 'some_streamer',
@@ -120,6 +139,27 @@ describe('clip.list', () => {
     expect(() => parseResponse('clip.list', { clips: [clip], nextCursor: null })).toThrow()
   })
 
+  it('refuse un curseur sur une page vide : elle est forcément la dernière', () => {
+    expect(() =>
+      parseResponse('clip.list', { clips: [], nextCursor: 'MjAyNi0xMi0wN1QwOTozMDowMC4wMDBa' }),
+    ).toThrow()
+  })
+
+  it("refuse un clip dont l'identifiant dépasse 100 caractères", () => {
+    const clip = { ...CLIP, clipId: 'a'.repeat(101) }
+
+    expect(() => parseResponse('clip.list', { clips: [clip], nextCursor: null })).toThrow()
+  })
+
+  it('accepte un curseur qui encode le pire cas : date à la microseconde et clipId de 100', () => {
+    const position = `2026-12-07T09:30:00.123456Z|${'a'.repeat(100)}`
+    const cursor = Buffer.from(position).toString('base64url')
+
+    expect(parseResponse('clip.list', { clips: [CLIP], nextCursor: cursor }).nextCursor).toBe(
+      cursor,
+    )
+  })
+
   it('refuse une réponse sans nextCursor', () => {
     expect(() => parseResponse('clip.list', { clips: [] })).toThrow()
   })
@@ -140,5 +180,34 @@ describe('user.get', () => {
 
   it('refuse un identifiant Twitch non numérique', () => {
     expect(() => parseResponse('user.get', { user: { ...USER, twitchId: 'abc' } })).toThrow()
+  })
+})
+
+describe('auth.*', () => {
+  it.each([
+    ['trop court', 'a'.repeat(42)],
+    ['avec du padding', `${'a'.repeat(43)}=`],
+    ['hors base64url', `${'a+'.repeat(21)}a`],
+  ])('auth.refresh refuse un refresh token %s', (_label, refreshToken) => {
+    expect(() => parseRequest('auth.refresh', { refreshToken })).toThrow()
+  })
+
+  it.each([[''], ['a'.repeat(513)]])(
+    'auth.login refuse un code vide ou de plus de 512 caractères',
+    (code) => {
+      expect(() => parseRequest('auth.login', { code })).toThrow()
+    },
+  )
+
+  it('accepte une session nulle (code ou token refusé)', () => {
+    expect(parseResponse('auth.refresh', { session: null })).toEqual({ session: null })
+  })
+
+  it('authAccessSchema ne contient pas le refresh token', () => {
+    const access = authAccessSchema.parse(SESSION)
+
+    expect(access).not.toHaveProperty('refreshToken')
+    expect(access).not.toHaveProperty('refreshTokenExpiresAt')
+    expect(access.user).toEqual(USER)
   })
 })
