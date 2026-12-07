@@ -2,7 +2,7 @@ import { Roles } from '@hypeclip/auth'
 import { type Clip, type ClipListResponse } from '@hypeclip/contracts'
 import { Controller, Get, type INestApplication, Module } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
-import { of } from 'rxjs'
+import { type Observable, of, throwError } from 'rxjs'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { AppModule, RATE_LIMIT } from './app.module'
@@ -39,9 +39,12 @@ beforeAll(() => {
   keys = generateTestKeys()
 })
 
-/** La gateway entière sur un port libre, avec un faux client NATS. */
-async function startGateway() {
-  const send = vi.fn(() => of(PAGE))
+/** La gateway entière sur un port libre, avec un faux client NATS connecté. */
+async function startGateway({
+  reply = of<unknown>(PAGE),
+  swagger = true,
+}: { reply?: Observable<unknown>; swagger?: boolean } = {}) {
+  const send = vi.fn(() => reply)
   const moduleRef = await Test.createTestingModule({
     imports: [
       AppModule.forRoot({
@@ -52,11 +55,11 @@ async function startGateway() {
     ],
   })
     .overrideProvider(NATS_CLIENT)
-    .useValue({ close: vi.fn(), send })
+    .useValue({ close: vi.fn(), send, status: of('connected') })
     .compile()
   const app = moduleRef.createNestApplication({ logger: false })
 
-  configureApp(app, { corsOrigins: ['http://localhost:5173'] })
+  configureApp(app, { corsOrigins: ['http://localhost:5173'], swagger })
   await app.listen(0, '127.0.0.1')
   const url = await app.getUrl()
 
@@ -106,6 +109,39 @@ describe('gateway', () => {
         channelLogin: 'some_streamer',
         cursor: 'bmV4dA',
         limit: 5,
+      })
+    })
+
+    it.each([['channelLogin='], ['cursor='], ['channelLogin=&cursor=']])(
+      'traite un paramètre vide comme absent : ?%s donne le fil global',
+      async (query) => {
+        const gateway = await startGateway()
+        app = gateway.app
+
+        const response = await gateway.get(`/clips?${query}`)
+
+        expect(response.status).toBe(200)
+        expect(gateway.send).toHaveBeenCalledWith('clip.list', { limit: 20 })
+      },
+    )
+
+    it('ne renvoie au client que le message et le chemin des champs refusés par le service', async () => {
+      const error = {
+        code: 'INVALID_REQUEST',
+        issues: [{ input: 'bmV4dA', message: 'curseur illisible', path: 'cursor' }],
+        subject: 'clip.list',
+      }
+      const gateway = await startGateway({ reply: throwError(() => error) })
+      app = gateway.app
+
+      const response = await gateway.get('/clips?cursor=bmV4dA')
+
+      expect(response.status).toBe(400)
+      expect(await response.json()).toEqual({
+        error: 'Bad Request',
+        issues: [{ message: 'curseur illisible', path: 'cursor' }],
+        message: 'Requête refusée',
+        statusCode: 400,
       })
     })
 
@@ -231,6 +267,14 @@ describe('gateway', () => {
 
       expect(await gateway.status('/docs')).toBe(200)
     })
+
+    it('n’est pas servi quand GATEWAY_SWAGGER le désactive', async () => {
+      const gateway = await startGateway({ swagger: false })
+      app = gateway.app
+
+      expect(await gateway.status('/docs')).toBe(404)
+      expect(await gateway.status('/docs-json')).toBe(404)
+    })
   })
 
   it('autorise le front en CORS', async () => {
@@ -242,5 +286,7 @@ describe('gateway', () => {
     })
 
     expect(response.headers.get('access-control-allow-origin')).toBe('http://localhost:5173')
+    // Le front lit `Retry-After` sur un 429.
+    expect(response.headers.get('access-control-expose-headers')).toBe('Retry-After')
   })
 })
