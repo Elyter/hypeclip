@@ -1,0 +1,13 @@
+# Le contexte de build est la racine du monorepo : on n'y envoie que le code source.
+**/node_modules
+**/dist
+**/coverage
+**/*.tsbuildinfo
+.env
+.env.*
+.git
+.github
+.husky
+infra
+docs
+**/.DS_Store
