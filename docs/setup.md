@@ -3,6 +3,7 @@
 ## Prérequis
 
 - Docker avec Compose v2 (`docker compose version`)
+- Node.js 22.12 ou plus récent, et pnpm via Corepack (`corepack enable`) : la version est fixée dans `packageManager`
 
 ## Démarrer l'environnement local
 
@@ -92,8 +93,30 @@ docker compose --profile demo down          # arrêter en gardant les données
 docker compose --profile demo down -v       # tout supprimer, l'init sera rejouée au prochain lancement
 ```
 
+## Commits, tests et CI
+
+`pnpm install` à la racine installe aussi le hook git `commit-msg` (husky) : un message hors [conventional commits](https://www.conventionalcommits.org/fr/) est refusé. Les règles sont celles de `@commitlint/config-conventional`, dans `commitlint.config.mjs`.
+
+```sh
+pnpm lint            # ESLint dans chaque app
+pnpm typecheck       # tsc --noEmit dans chaque app
+pnpm test            # Vitest, tous les projets
+pnpm test:coverage   # idem, avec le rapport dans coverage/ (ouvrir coverage/index.html)
+pnpm test:watch      # mode watch
+pnpm test --project back   # seulement les apps Nest et les packages
+```
+
+Les tests vivent à côté du code : `*.spec.ts` pour les apps Nest et les packages, `*.test.tsx` pour le front. `nest build` les exclut grâce au `tsconfig.build.json` de chaque app.
+
+Sur chaque PR vers `develop` ou `main`, la CI (`.github/workflows/`) lance deux checks, tous deux obligatoires pour merger :
+
+- `checks` : Prettier, lint, typecheck, tests avec couverture (Node 22.12). Le rapport est téléchargeable dans l'onglet Actions du run (artefact `coverage`) et résumé dans la page du run.
+- `commitlint` : le titre de la PR, qui devient le message du commit de merge, et chaque commit de la PR.
+
 ## Problèmes fréquents
 
 - **Un port est déjà pris** : changer la variable `*_PORT` correspondante dans `.env`.
 - **Le script d'init ne s'exécute pas** : il ne tourne que sur un volume vide. Après une modification, lancer `docker compose down -v`.
 - **`required variable ... is missing`** : le fichier `.env` manque ou est incomplet. Le recopier depuis `.env.example`.
+- **Le hook `commit-msg` ne se déclenche pas** : relancer `pnpm install` à la racine, qui exécute `husky` et règle `core.hooksPath`.
+- **Le check `commitlint` est rouge** : corriger le titre de la PR suffit, la vérification est relancée. Pour un commit, le réécrire (`git commit --amend` ou `git rebase`) puis pousser.
