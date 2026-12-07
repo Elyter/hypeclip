@@ -9,6 +9,7 @@
 | `detection.md`    | Détection des moments forts : seuils, cooldown      | William     |
 | `queues.md`       | Queues BullMQ et leur justification                 | Raph        |
 | `auth.md`         | `user-service` : authentification, rôles, JWT       | Eliott      |
+| `front.md`        | Front : organisation, routes, maquettes             | César       |
 | `gateway.md`      | Routage, Swagger, rate limiting                     | César       |
 | `realtime.md`     | WebSocket et temps réel                             | César       |
 | `setup.md`        | Installation et lancement                           | Eliott      |
