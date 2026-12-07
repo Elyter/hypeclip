@@ -1,6 +1,6 @@
 import { useParams } from 'react-router'
 
-import { Placeholder } from '../components/Placeholder'
+import { ClipFeed } from '../components/ClipFeed'
 
 /** Page d'une chaîne : ses clips et le bouton pour la suivre. */
 export function ChannelPage() {
@@ -15,7 +15,7 @@ export function ChannelPage() {
           Suivre
         </button>
       </div>
-      <Placeholder issue="US8">Fil des clips de cette chaîne.</Placeholder>
+      <ClipFeed channelLogin={login} />
     </section>
   )
 }
