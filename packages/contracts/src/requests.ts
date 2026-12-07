@@ -1,5 +1,12 @@
 import type { z } from 'zod'
 
+import {
+  authLoginRequestSchema,
+  authLogoutRequestSchema,
+  authLogoutResponseSchema,
+  authRefreshRequestSchema,
+  authSessionResponseSchema,
+} from './auth.js'
 import { clipListRequestSchema, clipListResponseSchema } from './clip.js'
 import { userGetRequestSchema, userGetResponseSchema } from './user.js'
 
@@ -9,12 +16,27 @@ import { userGetRequestSchema, userGetResponseSchema } from './user.js'
  * distingue des événements, au passé. Détail dans docs/nats.md.
  */
 export const requestSubjects = {
+  authLogin: 'auth.login',
+  authLogout: 'auth.logout',
+  authRefresh: 'auth.refresh',
   clipList: 'clip.list',
   userGet: 'user.get',
 } as const
 
 /** Schémas de la requête et de la réponse de chaque sujet. Toute nouvelle requête s'ajoute ici. */
 export const requestContracts = {
+  [requestSubjects.authLogin]: {
+    request: authLoginRequestSchema,
+    response: authSessionResponseSchema,
+  },
+  [requestSubjects.authLogout]: {
+    request: authLogoutRequestSchema,
+    response: authLogoutResponseSchema,
+  },
+  [requestSubjects.authRefresh]: {
+    request: authRefreshRequestSchema,
+    response: authSessionResponseSchema,
+  },
   [requestSubjects.clipList]: { request: clipListRequestSchema, response: clipListResponseSchema },
   [requestSubjects.userGet]: { request: userGetRequestSchema, response: userGetResponseSchema },
 } as const
