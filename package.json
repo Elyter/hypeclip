@@ -1,0 +1,20 @@
+{
+  "name": "hypeclip",
+  "private": true,
+  "version": "0.0.0",
+  "packageManager": "pnpm@12.26.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "pnpm -r --if-present build",
+    "dev": "pnpm -r --parallel --if-present dev",
+    "format": "prettier --write apps packages \"*.{json,yaml,mjs}\"",
+    "format:check": "prettier --check apps packages \"*.{json,yaml,mjs}\"",
+    "lint": "pnpm -r --if-present lint",
+    "typecheck": "pnpm -r --if-present typecheck"
+  },
+  "devDependencies": {
+    "prettier": "^3.10.2"
+  }
+}
