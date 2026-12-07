@@ -45,10 +45,11 @@ export const clipCursorSchema = z
 
 /**
  * Requête `clip.list` : une page du fil, du plus récent au plus ancien (`confirmedAt` décroissant,
- * puis `clipId` pour départager). Sans `channelId`, le fil global ; sans `cursor`, la première page.
+ * puis `clipId` pour départager). Sans `channelLogin`, le fil global ; sans `cursor`, la première
+ * page. Le filtre porte sur le login, celui de l'url de la page d'une chaîne (`/channels/:login`).
  */
 export const clipListRequestSchema = z.object({
-  channelId: channelIdSchema.optional(),
+  channelLogin: channelLoginSchema.optional(),
   cursor: clipCursorSchema.optional(),
   limit: z.int().min(1).max(CLIP_LIST_MAX_LIMIT),
 })
