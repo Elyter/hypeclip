@@ -12,6 +12,7 @@ const START = Date.parse('2026-12-07T09:00:00.000Z')
 
 const scenario: ReplayScenario = {
   channelId: '900000009',
+  channelLogin: 'replay_test',
   description: 'test',
   messages: [
     { authorId: 'u1', offsetMs: 0, text: 'a' },

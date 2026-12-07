@@ -24,6 +24,7 @@ const samples: { [S in EventSubject]: EventPayload<S> } = {
   'chat.message.received': {
     authorId: '42',
     channelId: '1234',
+    channelLogin: 'some_streamer',
     messageId: 'm-1',
     sentAt: NOW,
     text: 'PogChamp',

@@ -12,6 +12,7 @@ const config = {
 const message = {
   authorId: 'u1',
   channelId: '900000001',
+  channelLogin: 'replay_calm',
   messageId: 'm-1',
   sentAt: '2026-12-07T09:30:00.000Z',
   text: 'salut',
