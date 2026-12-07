@@ -8,6 +8,8 @@ const DEFAULT_HOST = '127.0.0.1'
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule)
+  // Vide NATS et ferme Redis proprement quand le service reçoit SIGTERM.
+  app.enableShutdownHooks()
   // Une variable par service : PORT serait partagé par tous les services lancés depuis le même shell.
   const port = Number.parseInt(process.env.DETECTION_SERVICE_PORT ?? '', 10) || DEFAULT_PORT
   const host = process.env.HOST?.trim() || DEFAULT_HOST

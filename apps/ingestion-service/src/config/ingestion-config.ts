@@ -11,9 +11,10 @@ const envSchema = z.object({
     .string()
     .regex(/^[a-z0-9-]{1,40}$/)
     .default('spike'),
-  // 1 = vitesse réelle, 10 = dix fois plus vite. Le minimum garde les délais sous la limite des
-  // timers Node (2^31 ms) : au-delà, ils se déclenchent tout de suite.
-  REPLAY_SPEED: z.coerce.number().min(0.01).max(1000).default(1),
+  // 1 = vitesse réelle, 10 = dix fois plus vite. Pas en dessous de 1 : la détection compte les
+  // messages dans le temps du chat, et ses clés Redis (compteurs 120 s, cooldown 90 s) expirent à
+  // l'heure réelle. Un chat plus lent que l'horloge les ferait expirer avant la fin de leur fenêtre.
+  REPLAY_SPEED: z.coerce.number().min(1).max(1000).default(1),
 })
 
 export interface IngestionConfig {

@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-import { channelIdSchema, timestampSchema } from './common.js'
+import { channelIdSchema, channelLoginSchema, timestampSchema } from './common.js'
 
 const MAX_TEXT_LENGTH = 500
 
@@ -8,6 +8,7 @@ const MAX_TEXT_LENGTH = 500
 export const chatMessageReceivedSchema = z.object({
   authorId: z.string().min(1),
   channelId: channelIdSchema,
+  channelLogin: channelLoginSchema,
   messageId: z.string().min(1),
   sentAt: timestampSchema,
   // 500 caractères : limite d'un message Twitch. `max()` compte les unités UTF-16, donc un emoji
