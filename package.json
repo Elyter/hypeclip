@@ -8,19 +8,21 @@
   },
   "scripts": {
     "build": "pnpm -r --if-present build",
+    "build:packages": "pnpm --filter \"./packages/*\" --if-present build",
     "dev": "pnpm -r --parallel --if-present dev",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "lint": "pnpm -r --if-present lint",
+    "lint": "pnpm build:packages && pnpm -r --if-present lint",
     "prepare": "husky || true",
     "stack": "docker compose up -d --wait",
     "stack:demo": "docker compose -f docker-compose.yml -f docker-compose.demo.yml --profile demo up -d --wait --build",
     "stack:dev": "docker compose --profile dev up -d --wait --build",
     "stack:down": "docker compose --profile '*' down",
-    "test": "vitest run",
-    "test:coverage": "vitest run --coverage",
-    "test:watch": "vitest",
-    "typecheck": "pnpm -r --if-present typecheck"
+    "test": "pnpm build:packages && vitest run",
+    "test:coverage": "pnpm build:packages && vitest run --coverage",
+    "test:integration": "pnpm build:packages && pnpm -r --if-present test:integration",
+    "test:watch": "pnpm build:packages && vitest",
+    "typecheck": "pnpm build:packages && pnpm -r --if-present typecheck"
   },
   "devDependencies": {
     "@commitlint/cli": "^21.3.0",
