@@ -9,12 +9,12 @@ docker compose up -d --wait nats
 CHAT_SOURCE=replay REPLAY_SCENARIO=spike REPLAY_SPEED=20 pnpm --filter @hypeclip/ingestion-service dev
 ```
 
-| Variable          | Défaut                  | Rôle                                                                                                    |
-| ----------------- | ----------------------- | ------------------------------------------------------------------------------------------------------- |
-| `CHAT_SOURCE`     | _(vide)_                | `replay` pour rejouer un fichier. Vide : le service démarre sans rien ingérer.                          |
-| `REPLAY_SCENARIO` | `spike`                 | Nom du fichier de `apps/ingestion-service/replays/`, sans l'extension.                                  |
-| `REPLAY_SPEED`    | `1`                     | `1` : vitesse réelle. `20` : vingt fois plus vite. Une valeur inférieure à 1 ralentit (minimum `0.01`). |
-| `NATS_URL`        | `nats://127.0.0.1:4222` | Serveur NATS.                                                                                           |
+| Variable          | Défaut                  | Rôle                                                                                                                                                 |
+| ----------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `CHAT_SOURCE`     | _(vide)_                | `replay` pour rejouer un fichier. Vide : le service démarre sans rien ingérer.                                                                       |
+| `REPLAY_SCENARIO` | `spike`                 | Nom du fichier de `apps/ingestion-service/replays/`, sans l'extension.                                                                               |
+| `REPLAY_SPEED`    | `1`                     | `1` : vitesse réelle. `20` : vingt fois plus vite. Minimum `1` : la détection ne supporte pas un chat plus lent que l'horloge (voir `detection.md`). |
+| `NATS_URL`        | `nats://127.0.0.1:4222` | Serveur NATS.                                                                                                                                        |
 
 Le service échoue au démarrage (code 1, message explicite) si la configuration est invalide, si le scénario n'existe pas ou si NATS est injoignable. `/health` répond pendant le replay, qui tourne en arrière-plan. Un `SIGTERM` l'interrompt proprement.
 
