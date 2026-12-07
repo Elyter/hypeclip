@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest'
 import {
   authAccessSchema,
   type AuthSession,
+  type Clip,
+  CLIP_LIST_MAX_LIMIT,
   eventSubjects,
   parseRequest,
   parseResponse,
@@ -17,6 +19,15 @@ import {
 } from './index.js'
 
 const sorted = (values: string[]) => values.toSorted((a, b) => a.localeCompare(b))
+
+const CLIP: Clip = {
+  channelId: '1234',
+  channelLogin: 'some_streamer',
+  clipId: 'AwkwardClipId',
+  confirmedAt: '2026-12-07T09:30:00.000Z',
+  momentId: '3f2a9c10-1111-4222-8333-0123456789ab',
+  url: 'https://clips.twitch.tv/AwkwardClipId',
+}
 
 const USER: User = {
   createdAt: '2026-12-07T09:30:00.000Z',
@@ -63,6 +74,14 @@ const samples: {
   },
   'channel.list': { request: {}, response: { channels: [{ ...CHANNEL, isLive: true }] } },
   'channel.remove': { request: { channelId: CHANNEL.channelId }, response: { removed: true } },
+  'clip.list': {
+    request: {
+      channelLogin: 'some_streamer',
+      cursor: 'MjAyNi0xMi0wN1QwOTozMDowMC4wMDBa',
+      limit: 20,
+    },
+    response: { clips: [CLIP], nextCursor: 'MjAyNi0xMi0wN1QwOTozMDowMC4wMDBa' },
+  },
   'user.get': { request: { userId: USER.id }, response: { user: USER } },
 }
 
@@ -99,6 +118,68 @@ describe.each(Object.keys(samples) as RequestSubject[])('%s', (subject) => {
 
   it.skipIf(WITHOUT_PARAMS.has(subject))('refuse une requête vide', () => {
     expect(() => parseRequest(subject, {})).toThrow()
+  })
+})
+
+describe('clip.list', () => {
+  it('accepte la première page du fil global : ni chaîne ni curseur', () => {
+    expect(parseRequest('clip.list', { limit: 20 })).toEqual({ limit: 20 })
+  })
+
+  it('accepte la dernière page : pas de curseur suivant', () => {
+    expect(parseResponse('clip.list', { clips: [], nextCursor: null })).toEqual({
+      clips: [],
+      nextCursor: null,
+    })
+  })
+
+  it.each([[0], [CLIP_LIST_MAX_LIMIT + 1], [2.5]])('refuse une taille de page de %s', (limit) => {
+    expect(() => parseRequest('clip.list', { limit })).toThrow()
+  })
+
+  it('refuse un login de chaîne avec des majuscules', () => {
+    expect(() => parseRequest('clip.list', { channelLogin: 'Some_Streamer', limit: 20 })).toThrow()
+  })
+
+  it.each([['a/b'], ['a b'], ['a'.repeat(201)]])('refuse le curseur %s', (cursor) => {
+    expect(() => parseRequest('clip.list', { cursor, limit: 20 })).toThrow()
+  })
+
+  it('refuse une page plus longue que la taille maximale', () => {
+    const clips = Array.from({ length: CLIP_LIST_MAX_LIMIT + 1 }, () => CLIP)
+
+    expect(() => parseResponse('clip.list', { clips, nextCursor: null })).toThrow()
+  })
+
+  it("refuse un clip dont l'url ne mène pas à Twitch", () => {
+    const clip = { ...CLIP, url: 'https://evil.example/AwkwardClipId' }
+
+    expect(() => parseResponse('clip.list', { clips: [clip], nextCursor: null })).toThrow()
+  })
+
+  it('refuse un curseur sur une page vide : elle est forcément la dernière', () => {
+    expect(() =>
+      parseResponse('clip.list', { clips: [], nextCursor: 'MjAyNi0xMi0wN1QwOTozMDowMC4wMDBa' }),
+    ).toThrow()
+  })
+
+  it("refuse un clip dont l'identifiant dépasse 100 caractères", () => {
+    const clip = { ...CLIP, clipId: 'a'.repeat(101) }
+
+    expect(() => parseResponse('clip.list', { clips: [clip], nextCursor: null })).toThrow()
+  })
+
+  it('accepte un curseur qui encode le pire cas : date à la microseconde et clipId de 100', () => {
+    const position = `2026-12-07T09:30:00.123456Z|${'a'.repeat(100)}`
+    const cursor = Buffer.from(position).toString('base64url')
+
+    expect(parseResponse('clip.list', { clips: [CLIP], nextCursor: cursor }).nextCursor).toBe(
+      cursor,
+    )
+  })
+
+  it('refuse une réponse sans nextCursor', () => {
+    expect(() => parseResponse('clip.list', { clips: [] })).toThrow()
   })
 })
 
