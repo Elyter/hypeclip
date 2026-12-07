@@ -29,7 +29,7 @@ Les tâches sont les issues GitHub du repo `Elyter/hypeclip`, avec leurs critèr
 
 ## Stack et commandes
 
-Monorepo pnpm (`apps/*`, `packages/*`), Node >= 22.12, TypeScript strict. Services en NestJS, front en React + Vite. NATS entre les services, Redis pour l'état partagé et BullMQ, Postgres (un schéma par service), Prisma comme ORM (`docs/adr/0001-orm.md`).
+Monorepo pnpm (`apps/*`, `packages/*`), Node >= 22.22.3, TypeScript strict. Services en NestJS, front en React + Vite. NATS entre les services, Redis pour l'état partagé et BullMQ, Postgres (un schéma par service), Prisma comme ORM (`docs/adr/0001-orm.md`).
 
 ```sh
 pnpm install
