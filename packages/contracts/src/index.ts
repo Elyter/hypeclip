@@ -22,8 +22,16 @@ export type { ChannelLiveChanged } from './channel.js'
 export { channelLiveChangedSchema } from './channel.js'
 export type { ChatMessageReceived } from './chat.js'
 export { chatMessageReceivedSchema } from './chat.js'
-export type { ClipConfirmed, ClipFailed } from './clip.js'
-export { clipConfirmedSchema, clipFailedSchema } from './clip.js'
+export type { Clip, ClipConfirmed, ClipFailed, ClipListRequest, ClipListResponse } from './clip.js'
+export {
+  CLIP_LIST_MAX_LIMIT,
+  clipConfirmedSchema,
+  clipCursorSchema,
+  clipFailedSchema,
+  clipListRequestSchema,
+  clipListResponseSchema,
+  clipSchema,
+} from './clip.js'
 export { channelIdSchema, channelLoginSchema, timestampSchema } from './common.js'
 export type { EventPayload, EventSubject } from './events.js'
 export { decodeEvent, encodeEvent, eventContracts, eventSubjects, parseEvent } from './events.js'
