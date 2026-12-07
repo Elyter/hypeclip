@@ -6,4 +6,5 @@ export {
   TwitchClient,
   type TwitchClientOptions,
   TwitchInputError,
+  type TwitchUser,
 } from './twitch-client.js'

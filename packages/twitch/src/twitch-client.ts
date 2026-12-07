@@ -4,6 +4,7 @@ const REQUEST_TIMEOUT_MS = 10_000
 
 const BROADCASTER_ID = /^\d{1,20}$/
 const CLIP_ID = /^[\w-]{1,100}$/
+const LOGIN = /^[a-z0-9_]{1,25}$/
 
 export interface Clip {
   broadcasterId: string
@@ -32,6 +33,12 @@ export interface TwitchClientOptions {
   onRefreshToken?: (refreshToken: string) => void
   /** Refresh token du compte bot, avec le scope clips:edit. */
   refreshToken: string
+}
+
+export interface TwitchUser {
+  displayName: string
+  id: string
+  login: string
 }
 
 interface HelixClip {
@@ -124,6 +131,32 @@ export class TwitchClient {
       title: clip.title,
       url: clip.url,
     }
+  }
+
+  /** Compte Twitch d'un login (en minuscules), ou null si aucun compte ne le porte. */
+  async getUserByLogin(login: string): Promise<null | TwitchUser> {
+    if (!LOGIN.test(login)) {
+      throw new TwitchInputError('login invalide')
+    }
+
+    const [user] = await this.helix<unknown>('GET', '/users', { login })
+
+    if (user === undefined) {
+      return null
+    }
+
+    if (
+      !isObject(user) ||
+      typeof user.id !== 'string' ||
+      !BROADCASTER_ID.test(user.id) ||
+      typeof user.login !== 'string' ||
+      !LOGIN.test(user.login) ||
+      !isNonEmptyString(user.display_name)
+    ) {
+      throw new TwitchApiError(502, 'Compte Twitch invalide dans la réponse')
+    }
+
+    return { displayName: user.display_name, id: user.id, login: user.login }
   }
 
   private getAccessToken(): Promise<string> {
