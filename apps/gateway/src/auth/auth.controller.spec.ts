@@ -2,7 +2,16 @@ import { type AuthSession, type User } from '@hypeclip/contracts'
 import { type INestApplication, Logger } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
 import { type Observable, of, throwError } from 'rxjs'
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  type MockInstance,
+  vi,
+} from 'vitest'
 
 import { AppModule } from '../app.module'
 import { configureApp } from '../configure-app'
@@ -131,19 +140,40 @@ describe('routes /auth', () => {
 
   describe('GET /auth/twitch/callback', () => {
     const STATE = 'expected-state-value'
+    let warn: MockInstance<Logger['warn']>
+
+    beforeEach(() => {
+      warn = vi.spyOn(Logger.prototype, 'warn')
+    })
+
+    afterEach(() => {
+      warn.mockRestore()
+    })
+
+    /** Le message du seul warning journalisé, qui ne doit contenir ni le code ni le state. */
+    const warning = () => {
+      expect(warn).toHaveBeenCalledOnce()
+      const message = String(warn.mock.calls[0]?.[0])
+      expect(message).not.toContain('abc')
+      expect(message).not.toContain(STATE)
+      expect(message).not.toContain('tampered')
+
+      return message
+    }
 
     it.each([
-      ['sans state', `?code=abc`, `hc_oauth_state=${STATE}`],
-      ['sans cookie de state', `?code=abc&state=${STATE}`, undefined],
+      ['sans state', `?code=abc`, `hc_oauth_state=${STATE}`, /state différent/],
+      ['sans cookie de state', `?code=abc&state=${STATE}`, undefined, /pas de cookie de state/],
       [
         'avec un state différent',
         `?code=abc&state=tampered-state-value`,
         `hc_oauth_state=${STATE}`,
+        /state différent/,
       ],
-      ['avec un state plus court', `?code=abc&state=x`, `hc_oauth_state=${STATE}`],
+      ['avec un state plus court', `?code=abc&state=x`, `hc_oauth_state=${STATE}`, /state/],
     ])(
-      '%s → 302 ?login=error, sans appel NATS ni cookie de session',
-      async (_label, query, cookie) => {
+      '%s → 302 ?login=error, sans appel NATS ni cookie de session, avec un warning',
+      async (_label, query, cookie, message) => {
         const gateway = await startGateway()
         app = gateway.app
 
@@ -153,8 +183,22 @@ describe('routes /auth', () => {
         expect(response.headers.get('location')).toBe(`${FRONT_URL}/?login=error`)
         expect(gateway.send).not.toHaveBeenCalled()
         expect(cookies(response).hc_refresh).toBeUndefined()
+        expect(warning()).toMatch(message)
       },
     )
+
+    it('code absent → ?login=error avec un warning, sans appel NATS', async () => {
+      const gateway = await startGateway()
+      app = gateway.app
+
+      const response = await gateway.call(`/auth/twitch/callback?state=${STATE}`, {
+        cookie: `hc_oauth_state=${STATE}`,
+      })
+
+      expect(response.headers.get('location')).toBe(`${FRONT_URL}/?login=error`)
+      expect(gateway.send).not.toHaveBeenCalled()
+      expect(warning()).toMatch(/code absent ou hors format/)
+    })
 
     it('refus sur Twitch (error=access_denied) → 302 ?login=cancelled', async () => {
       const gateway = await startGateway()
@@ -189,6 +233,7 @@ describe('routes /auth', () => {
       expect(set.hc_oauth_state?.value).toBe('')
       // Aucun token dans l'URL de retour.
       expect(response.headers.get('location')).not.toContain(REFRESH_TOKEN)
+      expect(warn).not.toHaveBeenCalled()
     })
 
     it('laisse 10 s à auth.login, qui attend deux appels à Twitch', async () => {
@@ -214,6 +259,7 @@ describe('routes /auth', () => {
 
       expect(response.headers.get('location')).toBe(`${FRONT_URL}/?login=error`)
       expect(cookies(response).hc_refresh).toBeUndefined()
+      expect(warning()).toMatch(/n’a pas pu échanger le code/)
     })
 
     it('user-service en panne → ?login=error, pas une page 5xx', async () => {

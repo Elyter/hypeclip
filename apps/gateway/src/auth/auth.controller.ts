@@ -81,7 +81,14 @@ export class AuthController {
     const expected = readCookie(request.headers.cookie, STATE_COOKIE)
     response.clearCookie(STATE_COOKIE, cookieOptions(STATE_COOKIE_PATH, this.secure))
 
+    // Les logs ne contiennent jamais la valeur du code ni du state.
     if (!sameState(query.state, expected)) {
+      this.logger.warn(
+        expected
+          ? 'Callback Twitch refusé : state différent du cookie'
+          : 'Callback Twitch refusé : pas de cookie de state (expiré, ou navigateur différent)',
+      )
+
       return this.backToFront(response, 'error')
     }
 
@@ -92,6 +99,8 @@ export class AuthController {
     const code = authCodeSchema.safeParse(query.code)
 
     if (!code.success) {
+      this.logger.warn('Callback Twitch refusé : code absent ou hors format')
+
       return this.backToFront(response, 'error')
     }
 
@@ -110,6 +119,9 @@ export class AuthController {
     }
 
     if (!session) {
+      // Souvent une redirect_uri absente de la console Twitch, ou différente de celle de user-service.
+      this.logger.warn('Connexion refusée : user-service n’a pas pu échanger le code avec Twitch')
+
       return this.backToFront(response, 'error')
     }
 
