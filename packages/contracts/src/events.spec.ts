@@ -94,6 +94,24 @@ describe('validation des champs', () => {
     ).toThrow()
   })
 
+  it('accepte 500 emojis : ils comptent pour un caractère chacun', () => {
+    const text = '😀'.repeat(500)
+
+    expect(text).toHaveLength(1000)
+    expect(() =>
+      parseEvent('chat.message.received', { ...samples['chat.message.received'], text }),
+    ).not.toThrow()
+  })
+
+  it('refuse 501 emojis', () => {
+    expect(() =>
+      parseEvent('chat.message.received', {
+        ...samples['chat.message.received'],
+        text: '😀'.repeat(501),
+      }),
+    ).toThrow()
+  })
+
   it('refuse un message de plus de 500 caractères', () => {
     expect(() =>
       parseEvent('chat.message.received', {
@@ -106,6 +124,33 @@ describe('validation des champs', () => {
   it("refuse une date qui n'est pas ISO 8601", () => {
     expect(() =>
       parseEvent('moment.detected', { ...samples['moment.detected'], detectedAt: 'hier' }),
+    ).toThrow()
+  })
+
+  it.each([
+    ['javascript:alert(1)'],
+    ['data:text/html,<script>alert(1)</script>'],
+    // Construit sans litteral http:// : le lint le reecrit en https://.
+    ['https://clips.twitch.tv/AwkwardClipId'.replace('https', 'http')],
+    ['https://evil.example/AwkwardClipId'],
+    ['https://clips.twitch.tv.evil.example/AwkwardClipId'],
+  ])("refuse l'url de clip %s", (url) => {
+    expect(() => parseEvent('clip.confirmed', { ...samples['clip.confirmed'], url })).toThrow()
+  })
+
+  it.each([
+    ['https://clips.twitch.tv/AwkwardClipId'],
+    ['https://www.twitch.tv/some_streamer/clip/Abc'],
+  ])("accepte l'url de clip %s", (url) => {
+    expect(() => parseEvent('clip.confirmed', { ...samples['clip.confirmed'], url })).not.toThrow()
+  })
+
+  it('refuse un login avec des majuscules', () => {
+    expect(() =>
+      parseEvent('channel.live.changed', {
+        ...samples['channel.live.changed'],
+        channelLogin: 'Some_Streamer',
+      }),
     ).toThrow()
   })
 

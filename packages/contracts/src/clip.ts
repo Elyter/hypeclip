@@ -9,7 +9,8 @@ export const clipConfirmedSchema = z.object({
   clipId: z.string().min(1),
   confirmedAt: timestampSchema,
   momentId: z.uuid(),
-  url: z.url(),
+  // https vers Twitch uniquement : l'url finit dans un lien du front, `javascript:` et `data:` sont exclus.
+  url: z.url({ hostname: /^(clips|www)\.twitch\.tv$/, protocol: /^https$/ }),
 })
 
 export type ClipConfirmed = z.infer<typeof clipConfirmedSchema>
