@@ -1,15 +1,32 @@
-import { Test } from '@nestjs/testing'
+import { ServiceUnavailableException } from '@nestjs/common'
 import { describe, expect, it } from 'vitest'
+
+import type { ChatSourceService } from './chat/chat-source.service'
+import type { NatsService } from './nats/nats.service'
 
 import { HealthController } from './health.controller'
 
-describe('HealthController', () => {
-  it('répond ok avec le nom du service', async () => {
-    const moduleRef = await Test.createTestingModule({ controllers: [HealthController] }).compile()
+function controller(failures: { chat?: Error; nats?: Error } = {}) {
+  const chatSource = { failure: () => failures.chat } as unknown as ChatSourceService
+  const nats = { failure: () => failures.nats } as unknown as NatsService
 
-    expect(moduleRef.get(HealthController).check()).toEqual({
-      service: 'ingestion-service',
-      status: 'ok',
-    })
+  return new HealthController(chatSource, nats)
+}
+
+describe('HealthController', () => {
+  it('répond ok avec le nom du service', () => {
+    expect(controller().check()).toEqual({ service: 'ingestion-service', status: 'ok' })
+  })
+
+  it('répond 503 quand la connexion NATS est fermée', () => {
+    expect(() => controller({ nats: new Error('CONNECTION_CLOSED') }).check()).toThrow(
+      ServiceUnavailableException,
+    )
+  })
+
+  it('répond 503 quand le replay a échoué', () => {
+    expect(() => controller({ chat: new Error('boom') }).check()).toThrow(
+      ServiceUnavailableException,
+    )
   })
 })

@@ -38,6 +38,8 @@ const moment = decodeEvent('moment.detected', message.data)
 
 Avec un transport NestJS, qui désérialise lui-même le JSON, `parseEvent(sujet, donnée)` valide le payload reçu.
 
+**Publier avec `encodeEvent`, pas avec un `ClientProxy` Nest.** Le client NATS de Nest enveloppe le message dans `{ pattern, data }`, alors que les contrats décrivent le JSON brut : un abonné qui fait `decodeEvent` sur un message enveloppé échoue. Un serveur Nest, lui, accepte le JSON brut : il en fait `{ pattern: <sujet>, data: <payload> }`. Un consommateur peut donc utiliser `@EventPattern('chat.message.received')`, à condition que le payload n'ait pas de champ nommé `data` ou `pattern` au premier niveau (aucun des contrats actuels n'en a).
+
 Un service qui utilise le package l'installe dans son `package.json` (`"@hypeclip/contracts": "workspace:*"`) et porte la version de `zod` (4 ou plus : les schémas utilisent `z.iso`, `z.uuid` et `z.url`), déclaré en `peerDependencies` du package.
 
 Pour une requête, avec un client NestJS :
