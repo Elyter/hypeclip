@@ -1,5 +1,6 @@
 import { Link, useSearchParams } from 'react-router'
 
+import { ClipFeed } from '../components/ClipFeed'
 import { Placeholder } from '../components/Placeholder'
 
 /** Fil des derniers clips, global ou limité aux chaînes suivies (`?filter=following`). */
@@ -27,12 +28,11 @@ export function FeedPage() {
           Mes chaînes
         </Link>
       </nav>
-      <Placeholder issue="US8">
-        Clips du plus récent au plus ancien, 20 par page, pagination par curseur.
-      </Placeholder>
       <Placeholder issue="US9">Les nouveaux clips apparaissent en haut sans recharger.</Placeholder>
-      {following && (
+      {following ? (
         <Placeholder issue="US10">Seulement les clips des chaînes suivies.</Placeholder>
+      ) : (
+        <ClipFeed />
       )}
     </section>
   )

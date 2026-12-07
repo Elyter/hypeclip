@@ -1,8 +1,9 @@
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createMemoryRouter } from 'react-router'
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { createFakeFetch } from './api/fake-api'
 import { App } from './App'
 import { createQueryClient } from './lib/query-client'
 import { routes } from './routes'
@@ -16,6 +17,11 @@ function renderAt(path: string) {
 }
 
 describe('routing', () => {
+  // Le fil interroge la gateway : une fausse, vide, plutôt que le réseau.
+  beforeEach(() => {
+    vi.stubGlobal('fetch', createFakeFetch([]))
+  })
+
   it.each([
     ['/', 'Derniers clips'],
     ['/channels/zerator', 'zerator'],
