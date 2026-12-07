@@ -14,11 +14,18 @@ docker compose up -d --wait
 
 `--wait` rend la main quand tous les conteneurs sont sains. Au premier lancement, Postgres exécute `infra/postgres/init/` (schémas et rôles).
 
-Avec le monitoring :
+Trois façons de lancer, du plus léger au plus complet (raccourcis `pnpm` entre parenthèses) :
 
 ```sh
-docker compose --profile demo up -d --wait
+docker compose up -d --wait                                     # infrastructure seule (pnpm stack)
+docker compose --profile dev up -d --wait --build               # + les services, un réplica chacun (pnpm stack:dev)
+docker compose -f docker-compose.yml -f docker-compose.demo.yml \
+  --profile demo up -d --wait --build                           # + réplicas et monitoring (pnpm stack:demo)
 ```
+
+Pour développer un service, le plus pratique reste l'infrastructure seule dans Docker et le service en local avec `pnpm --filter @hypeclip/<app> dev` (rechargement à chaud). Les profils `dev` et `demo` servent à vérifier l'ensemble tel qu'il sera déployé. `--build` reconstruit les images après une modification du code.
+
+Le front n'est pas dans Compose : `pnpm --filter @hypeclip/front dev`, puis http://localhost:5173.
 
 ## Services
 
@@ -34,33 +41,73 @@ Tous les ports sont liés à `127.0.0.1` et se changent dans `.env`.
 | Prometheus      | `prom/prometheus:v3.16.0` | http://localhost:9090                                  | `prometheus:9090`        | Profil `demo`                                          |
 | Grafana         | `grafana/grafana:13.3`    | http://localhost:3001                                  | `grafana:3000`           | Profil `demo`, identifiants dans `.env`                |
 
+Services applicatifs, profils `dev` et `demo` :
+
+| Service             | Adresse depuis la machine | Adresse entre conteneurs        | Schéma Postgres |
+| ------------------- | ------------------------- | ------------------------------- | --------------- |
+| `gateway`           | http://localhost:3000     | `http://gateway:3000`           |                 |
+| `user-service`      | non exposé                | `http://user-service:3010`      | `identity`      |
+| `ingestion-service` | non exposé                | `http://ingestion-service:3020` | `ingestion`     |
+| `detection-service` | non exposé                | `http://detection-service:3030` | `detection`     |
+| `clip-service`      | non exposé                | `http://clip-service:3040`      | `clip`          |
+| `job-runner`        | non exposé                | `http://job-runner:3050`        | `jobs`          |
+
+Chacun répond sur `/health`, utilisé par le healthcheck de Compose. Avec plusieurs réplicas, `http://<service>:<port>` est réparti entre eux par le DNS de Compose.
+
 ## Profils
 
-| Commande                           | Ce qui démarre                                                          |
-| ---------------------------------- | ----------------------------------------------------------------------- |
-| `docker compose up`                | L'infrastructure : Postgres, Redis, NATS, Mailpit                       |
-| `docker compose --profile dev up`  | L'infrastructure, puis les services applicatifs avec un réplica chacun  |
-| `docker compose --profile demo up` | Comme `dev`, avec plusieurs réplicas par service, Prometheus et Grafana |
+| Commande          | Ce qui démarre                                                                            |
+| ----------------- | ----------------------------------------------------------------------------------------- |
+| `pnpm stack`      | L'infrastructure : Postgres, Redis, NATS, Mailpit                                         |
+| `pnpm stack:dev`  | L'infrastructure, puis les services applicatifs avec un réplica chacun                    |
+| `pnpm stack:demo` | Comme `dev`, avec plusieurs réplicas par service (sauf la gateway), Prometheus et Grafana |
+| `pnpm stack:down` | Arrête tout, quel que soit le profil, en gardant les données                              |
 
-Tant que les apps n'existent pas (T1), `dev` revient au lancement sans profil.
+Un profil Compose choisit des services, pas un nombre de réplicas. Les réplicas du profil `demo` sont donc dans `docker-compose.demo.yml`, passé en plus du fichier principal : 3 pour `ingestion-service` (un seul listener par chaîne, à coordonner entre instances), 2 pour les autres. La gateway reste à un réplica, car elle publie un port fixe sur la machine.
+
+### Image des services
+
+Un seul `Dockerfile` à la racine sert à toutes les apps Nest, choisies par l'argument `APP` :
+
+```sh
+docker build --build-arg APP=user-service -t hypeclip-user-service .
+```
+
+Il installe l'app et les packages du workspace dont elle dépend (`--filter @hypeclip/<app>...`), les compile, puis `pnpm deploy --prod` produit une copie autonome avec les seules dépendances de prod. L'image finale tourne en utilisateur `node` et écoute sur `0.0.0.0` (`HOST`).
+
+### Variables reçues par les services
+
+Chaque service reçoit uniquement ce dont il a besoin, défini dans `docker-compose.yml`, et jamais tout le `.env` : le mot de passe superutilisateur de Postgres et ceux des autres rôles n'entrent dans aucun conteneur applicatif.
+
+| Variable                 | Services               | Exemple                                                         |
+| ------------------------ | ---------------------- | --------------------------------------------------------------- |
+| `<SERVICE>_PORT`         | tous                   | `USER_SERVICE_PORT=3010`, fixe dans le conteneur                |
+| `DATABASE_URL`           | ceux qui ont un schéma | `postgresql://identity_svc:identity-dev@postgres:5432/hypeclip` |
+| `NATS_URL`               | tous                   | `nats://nats:4222`                                              |
+| `REDIS_URL`              | tous                   | `redis://:redis-dev@redis:6379`                                 |
+| `SMTP_HOST`, `SMTP_PORT` | `job-runner`           | `mailpit`, `1025`                                               |
+
+En local hors Docker, les mêmes noms s'utilisent avec `localhost` à la place du nom du conteneur.
 
 ### Ajouter un service applicatif
 
-Chaque app rejoint les deux profils et lit son nombre de réplicas dans une variable. Elle attend que l'infrastructure soit saine :
+Le service reprend le socle commun `x-app` (profils `dev` et `demo`, démarrage après l'infrastructure saine), passe son nom d'app à l'image et déclare ses variables et son healthcheck :
 
 ```yaml
-user-service:
-  build: { context: ., args: { APP: user-service } }
-  profiles: [dev, demo]
-  deploy:
-    replicas: ${USER_SERVICE_REPLICAS:-1}
-  env_file: .env
-  depends_on:
-    postgres: { condition: service_healthy }
-    nats: { condition: service_healthy }
+mon-service:
+  <<: *app
+  build: { context: ., args: { APP: mon-service } }
+  environment:
+    MON_SERVICE_PORT: 3060
+    NATS_URL: *nats-url
+  healthcheck:
+    test: [CMD, wget, -qO-, http://127.0.0.1:3060/health]
+    interval: 10s
+    timeout: 3s
+    retries: 10
 ```
 
-Un service répliqué ne publie pas de port fixe sur la machine, sinon les réplicas se disputent le port. Seule la gateway est exposée.
+Pas de `ports:` : un service répliqué ne publie pas de port fixe sur la machine, sinon les réplicas se disputent le port. Ajouter aussi son nombre de réplicas dans `docker-compose.demo.yml`.
 
 ## Postgres : un schéma par service
 
@@ -89,8 +136,9 @@ docker compose ps                           # état et santé des conteneurs
 docker compose logs -f postgres             # logs d'un service
 docker compose exec postgres psql -U hypeclip -d hypeclip
 docker compose exec redis redis-cli -a redis-dev --no-auth-warning
-docker compose --profile demo down          # arrêter en gardant les données
-docker compose --profile demo down -v       # tout supprimer, l'init sera rejouée au prochain lancement
+docker compose logs -f ingestion-service    # logs de tous les réplicas d'un service
+docker compose --profile '*' down           # tout arrêter en gardant les données (pnpm stack:down)
+docker compose --profile '*' down -v        # tout supprimer, l'init sera rejouée au prochain lancement
 ```
 
 ## Commits, tests et CI
@@ -116,7 +164,9 @@ Sur chaque PR vers `develop` ou `main`, la CI (`.github/workflows/`) lance deux 
 ## Problèmes fréquents
 
 - **Un port est déjà pris** : changer la variable `*_PORT` correspondante dans `.env`.
-- **Le script d'init ne s'exécute pas** : il ne tourne que sur un volume vide. Après une modification, lancer `docker compose down -v`.
+- **Le script d'init ne s'exécute pas** : il ne tourne que sur un volume vide. Après une modification, lancer `docker compose --profile '*' down -v`.
+- **Un service tourne avec un ancien code** : relancer avec `--build` (les raccourcis `pnpm stack:dev` et `stack:demo` le font déjà).
+- **Le port 3000 est pris par une gateway lancée avec `pnpm dev`** : arrêter l'une des deux, ou changer `GATEWAY_PORT` dans `.env`.
 - **`required variable ... is missing`** : le fichier `.env` manque ou est incomplet. Le recopier depuis `.env.example`.
 - **Le hook `commit-msg` ne se déclenche pas** : relancer `pnpm install` à la racine, qui exécute `husky` et règle `core.hooksPath`.
 - **Le check `commitlint` est rouge** : corriger le titre de la PR suffit, la vérification est relancée. Pour un commit, le réécrire (`git commit --amend` ou `git rebase`) puis pousser.
