@@ -4,14 +4,14 @@ React 19 + Vite, React Router (mode data, `createBrowserRouter`) et TanStack Que
 
 ## Organisation
 
-| Fichier                   | Rôle                                                                                  |
-| ------------------------- | ------------------------------------------------------------------------------------- |
-| `src/main.tsx`            | Point d'entrée : crée le router navigateur et le client TanStack Query                |
-| `src/App.tsx`             | Providers ; router et client injectés pour que les tests passent les leurs            |
-| `src/routes.tsx`          | Table des routes                                                                      |
-| `src/lib/query-client.ts` | Options par défaut des requêtes (cache 30 s, 1 nouvel essai, pas de refetch au focus) |
-| `src/components/`         | Composants partagés (`Layout`, `Placeholder`)                                         |
-| `src/pages/`              | Un composant par écran                                                                |
+| Fichier                   | Rôle                                                                                                             |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `src/main.tsx`            | Point d'entrée : crée le router navigateur et le client TanStack Query                                           |
+| `src/App.tsx`             | Providers ; router et client injectés pour que les tests passent les leurs                                       |
+| `src/routes.tsx`          | Table des routes                                                                                                 |
+| `src/lib/query-client.ts` | Options par défaut des requêtes (données fraîches 30 s via `staleTime`, 1 nouvel essai, pas de refetch au focus) |
+| `src/components/`         | Composants partagés (`Layout`, `Placeholder`)                                                                    |
+| `src/pages/`              | Un composant par écran                                                                                           |
 
 Les tests (`*.test.tsx`, Vitest + Testing Library, jsdom) montent l'app avec `createMemoryRouter`.
 
