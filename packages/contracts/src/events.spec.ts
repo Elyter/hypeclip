@@ -155,6 +155,19 @@ describe('validation des champs', () => {
     ).toThrow()
   })
 
+  it('accepte un clipId de 100 caractères et refuse au-delà', () => {
+    const clip = samples['clip.confirmed']
+
+    expect(() => parseEvent('clip.confirmed', { ...clip, clipId: 'a'.repeat(100) })).not.toThrow()
+    expect(() => parseEvent('clip.confirmed', { ...clip, clipId: 'a'.repeat(101) })).toThrow()
+  })
+
+  it.each([['é'.repeat(10)], ['a/b'], ['a b'], ['']])('refuse le clipId %j', (clipId) => {
+    const clip = samples['clip.confirmed']
+
+    expect(() => parseEvent('clip.confirmed', { ...clip, clipId })).toThrow()
+  })
+
   it("refuse un momentId qui n'est pas un uuid", () => {
     expect(() =>
       parseEvent('clip.confirmed', { ...samples['clip.confirmed'], momentId: 'abc' }),

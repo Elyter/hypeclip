@@ -3,6 +3,8 @@ packages:
   - packages/*
 allowBuilds:
   '@prisma/engines': true
+  # Télémétrie de swagger-ui-dist (dépendance de @nestjs/swagger) : jamais exécutée.
+  '@scarf/scarf': false
   # Extension native optionnelle de msgpackr (dépendance de bullmq) : il marche sans elle.
   msgpackr-extract: false
   prisma: true
