@@ -5,6 +5,7 @@ import {
   type AuthSession,
   type Clip,
   CLIP_LIST_MAX_LIMIT,
+  CLIP_TRENDING_MAX_LIMIT,
   eventSubjects,
   parseRequest,
   parseResponse,
@@ -82,6 +83,11 @@ const samples: {
     },
     response: { clips: [CLIP], nextCursor: 'MjAyNi0xMi0wN1QwOTozMDowMC4wMDBa' },
   },
+  'clip.trending': { request: { limit: 20 }, response: { clips: [{ ...CLIP, score: 12 }] } },
+  'clip.vote': {
+    request: { clipId: CLIP.clipId, userId: USER.id, value: -1 },
+    response: { score: 11 },
+  },
   'user.get': { request: { userId: USER.id }, response: { user: USER } },
 }
 
@@ -118,6 +124,34 @@ describe.each(Object.keys(samples) as RequestSubject[])('%s', (subject) => {
 
   it.skipIf(WITHOUT_PARAMS.has(subject))('refuse une requête vide', () => {
     expect(() => parseRequest(subject, {})).toThrow()
+  })
+})
+
+describe('clip.vote', () => {
+  it('accepte un clip inconnu', () => {
+    expect(parseResponse('clip.vote', { score: null })).toEqual({ score: null })
+  })
+
+  it.each([[0], [2], [-2], [0.5], ['1']])('refuse la valeur de vote %j', (value) => {
+    expect(() =>
+      parseRequest('clip.vote', { clipId: CLIP.clipId, userId: USER.id, value }),
+    ).toThrow()
+  })
+
+  it("refuse un utilisateur qui n'est pas un uuid", () => {
+    expect(() =>
+      parseRequest('clip.vote', { clipId: CLIP.clipId, userId: '42', value: 1 }),
+    ).toThrow()
+  })
+})
+
+describe('clip.trending', () => {
+  it.each([[0], [CLIP_TRENDING_MAX_LIMIT + 1]])('refuse la limite %j', (limit) => {
+    expect(() => parseRequest('clip.trending', { limit })).toThrow()
+  })
+
+  it('refuse un clip sans score', () => {
+    expect(() => parseResponse('clip.trending', { clips: [CLIP] })).toThrow()
   })
 })
 
