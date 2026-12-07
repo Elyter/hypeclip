@@ -12,8 +12,10 @@ import { INGESTION_CONFIG, type IngestionConfig } from '../config/ingestion-conf
  */
 @Injectable()
 export class NatsService implements OnApplicationShutdown {
+  private closedError: Error | undefined
   private connection: NatsConnection | undefined
   private readonly logger = new Logger(NatsService.name)
+  private shuttingDown = false
 
   constructor(@Inject(INGESTION_CONFIG) private readonly config: IngestionConfig) {}
 
@@ -23,8 +25,19 @@ export class NatsService implements OnApplicationShutdown {
       return
     }
 
-    this.connection = await connect({ name: 'ingestion-service', servers: this.config.natsUrl })
+    // Reconnexion sans limite : un redémarrage de NATS, même long, ne coupe pas l'ingestion.
+    this.connection = await connect({
+      maxReconnectAttempts: -1,
+      name: 'ingestion-service',
+      servers: this.config.natsUrl,
+    })
     this.logger.log(`Connecté à NATS (${this.config.natsUrl})`)
+    void this.watchClosed(this.connection)
+  }
+
+  /** Erreur si la connexion s'est fermée hors de l'arrêt du service. La santé la remonte. */
+  failure(): Error | undefined {
+    return this.closedError
   }
 
   /** Attend que les messages publiés soient arrivés au serveur NATS. */
@@ -33,6 +46,7 @@ export class NatsService implements OnApplicationShutdown {
   }
 
   async onApplicationShutdown(): Promise<void> {
+    this.shuttingDown = true
     await this.connection?.drain()
   }
 
@@ -43,5 +57,16 @@ export class NatsService implements OnApplicationShutdown {
     }
 
     this.connection.publish(subject, encodeEvent(subject, payload))
+  }
+
+  private async watchClosed(connection: NatsConnection): Promise<void> {
+    const error = await connection.closed()
+
+    if (this.shuttingDown) {
+      return
+    }
+
+    this.closedError = error ?? new Error('Connexion NATS fermée')
+    this.logger.error('Connexion NATS fermée : plus aucun message ne sera publié', this.closedError)
   }
 }

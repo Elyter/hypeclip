@@ -49,6 +49,13 @@ describe('parseReplay', () => {
     expect(() => parseReplay([HEADER, line(0), '{"offsetMs":-5}'].join('\n'))).toThrow(/Ligne 3/)
   })
 
+  it('compte les lignes vides dans le numéro de ligne', () => {
+    expect(() => parseReplay([HEADER, '', '{"offsetMs":-5}'].join('\n'))).toThrow(/Ligne 3/)
+    expect(() => parseReplay([HEADER, line(2000), '', line(1000)].join('\n'))).toThrow(
+      /Ligne 4 : offsetMs 1000 est avant/,
+    )
+  })
+
   it.each([
     ['un offset négatif', line(-1)],
     ['un offset décimal', line(1.5)],

@@ -68,22 +68,28 @@ export async function loadReplay(name: string, dir = DEFAULT_REPLAY_DIR): Promis
  * ligne { offsetMs, authorId, text } trié par offsetMs (millisecondes depuis le début).
  */
 export function parseReplay(content: string): ReplayScenario {
-  const lines = content.split('\n').filter((line) => line.trim() !== '')
+  // On garde le numéro de ligne du fichier : les lignes vides sont ignorées mais comptées.
+  const lines = content
+    .split('\n')
+    .map((text, index) => ({ number: index + 1, text }))
+    .filter(({ text }) => text.trim() !== '')
   const [headerLine, ...messageLines] = lines
 
   if (headerLine === undefined) {
     throw new Error("Scénario vide : la ligne d'en-tête est absente")
   }
 
-  const header = parseLine(headerSchema, headerLine, 1)
-  const messages = messageLines.map((line, index) => parseLine(messageLineSchema, line, index + 2))
+  const header = parseLine(headerSchema, headerLine.text, headerLine.number)
+  const messages = messageLines.map(({ number, text }) =>
+    parseLine(messageLineSchema, text, number),
+  )
 
   for (const [index, message] of messages.entries()) {
     const previous = messages[index - 1]
 
     if (previous && message.offsetMs < previous.offsetMs) {
       throw new Error(
-        `Ligne ${index + 2} : offsetMs ${message.offsetMs} est avant le message précédent`,
+        `Ligne ${messageLines[index]?.number} : offsetMs ${message.offsetMs} est avant le message précédent`,
       )
     }
   }

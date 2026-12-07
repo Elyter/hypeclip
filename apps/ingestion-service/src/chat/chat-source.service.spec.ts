@@ -94,4 +94,29 @@ describe('ChatSourceService', () => {
 
     await expect(service.onApplicationBootstrap()).rejects.toThrow('connection refused')
   })
+
+  it("garde l'erreur quand la publication échoue en cours de replay", async () => {
+    const nats = {
+      connect: () => Promise.resolve(),
+      publish: () => {
+        throw new Error('CONNECTION_CLOSED')
+      },
+    } as unknown as NatsService
+    const service = new ChatSourceService(
+      {
+        chatSource: 'replay',
+        natsUrl: 'nats://127.0.0.1:4222',
+        replayScenario: 'calm',
+        replaySpeed: 1000,
+      },
+      nats,
+    )
+
+    expect(service.failure()).toBeUndefined()
+
+    await service.onApplicationBootstrap()
+    await service.waitForReplay()
+
+    expect(service.failure()).toEqual(new Error('CONNECTION_CLOSED'))
+  })
 })

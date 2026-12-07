@@ -9,6 +9,21 @@ import { loadReplay } from './replay-file'
  * dessus : si on régénère les fichiers avec scripts/generate-replays.mjs, ils doivent rester vrais.
  */
 
+/** Textes de hype de scripts/generate-replays.mjs. */
+const HYPE_TEXTS = new Set([
+  '🔥🔥🔥',
+  'CLIP IT',
+  'INSANE',
+  'KEKW',
+  'LETS GOOOO',
+  'NO WAY',
+  'OMEGALUL',
+  'POG',
+  'PogChamp',
+  'POGGERS',
+  'WTF',
+])
+
 /** Débit de la fenêtre de `window` secondes la plus chargée, par pas d'une seconde. */
 function peakRate(messages: ReplayMessage[], window: number, from = 0, to = 600): number {
   let peak = 0
@@ -89,7 +104,10 @@ describe('scénarios fournis', () => {
         (message) => message.offsetMs >= 300_000 && message.offsetMs < 330_000,
       )
 
+      const hype = burst.filter((message) => HYPE_TEXTS.has(message.text))
+
       expect(new Set(burst.map((message) => message.authorId)).size).toBeLessThanOrEqual(60)
+      expect(hype.length / burst.length).toBeGreaterThan(0.5)
     })
   })
 

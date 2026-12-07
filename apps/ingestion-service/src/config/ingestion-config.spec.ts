@@ -40,6 +40,7 @@ describe('loadIngestionConfig', () => {
     ['source inconnue', { CHAT_SOURCE: 'twitch' }],
     ['vitesse nulle', { REPLAY_SPEED: '0' }],
     ['vitesse négative', { REPLAY_SPEED: '-2' }],
+    ['vitesse trop faible', { REPLAY_SPEED: '0.001' }],
     ['vitesse absurde', { REPLAY_SPEED: '100000' }],
     ['vitesse non numérique', { REPLAY_SPEED: 'vite' }],
     ['scénario avec un chemin', { REPLAY_SCENARIO: '../secret' }],

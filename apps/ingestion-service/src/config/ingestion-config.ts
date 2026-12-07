@@ -11,8 +11,9 @@ const envSchema = z.object({
     .string()
     .regex(/^[a-z0-9-]{1,40}$/)
     .default('spike'),
-  // 1 = vitesse réelle, 10 = dix fois plus vite.
-  REPLAY_SPEED: z.coerce.number().positive().max(1000).default(1),
+  // 1 = vitesse réelle, 10 = dix fois plus vite. Le minimum garde les délais sous la limite des
+  // timers Node (2^31 ms) : au-delà, ils se déclenchent tout de suite.
+  REPLAY_SPEED: z.coerce.number().min(0.01).max(1000).default(1),
 })
 
 export interface IngestionConfig {

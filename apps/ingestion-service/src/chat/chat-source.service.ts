@@ -17,11 +17,17 @@ export class ChatSourceService implements OnApplicationBootstrap, OnApplicationS
   private readonly abort = new AbortController()
   private readonly logger = new Logger(ChatSourceService.name)
   private replay: Promise<void> | undefined
+  private replayError: Error | undefined
 
   constructor(
     @Inject(INGESTION_CONFIG) private readonly config: IngestionConfig,
     private readonly nats: NatsService,
   ) {}
+
+  /** Erreur qui a arrêté le replay avant la fin. La santé la remonte. */
+  failure(): Error | undefined {
+    return this.replayError
+  }
 
   async onApplicationBootstrap(): Promise<void> {
     if (this.config.chatSource !== 'replay') {
@@ -66,6 +72,8 @@ export class ChatSourceService implements OnApplicationBootstrap, OnApplicationS
 
       this.logger.log(`Replay terminé : ${sent} messages publiés`)
     } catch (error) {
+      this.replayError =
+        error instanceof Error ? error : new Error('Le replay a échoué', { cause: error })
       this.logger.error('Le replay a échoué', error)
     }
   }

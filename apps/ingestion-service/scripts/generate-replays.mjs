@@ -120,7 +120,7 @@ const scenarios = {
   raid: {
     channelId: '900000004',
     description:
-      'Raid à 5 min : environ 400 messages en 6 s venus de 250 comptes différents, textes quasi identiques.',
+      'Raid à 5 min : environ 450 messages en 6 s venus de plus de 200 comptes différents, textes quasi identiques.',
     messages: buildMessages({
       chooseMessage: (random, second) => {
         if (second >= 300 && second < 306) {
