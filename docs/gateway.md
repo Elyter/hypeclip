@@ -8,13 +8,15 @@ front ──HTTP──▶ gateway ──NATS (requête/réponse)──▶ clip-s
 
 ## Configuration
 
-| Variable               | Défaut                  | Rôle                                                                         |
-| ---------------------- | ----------------------- | ---------------------------------------------------------------------------- |
-| `GATEWAY_PORT`         | `3000`                  | Port HTTP                                                                    |
-| `HOST`                 | `127.0.0.1`             | `0.0.0.0` dans un conteneur                                                  |
-| `NATS_URL`             | `nats://127.0.0.1:4222` | Serveur NATS                                                                 |
-| `JWT_PUBLIC_KEY`       | aucune                  | Clé publique RS256 de `user-service`, PEM ou PEM en base64 (`pnpm jwt:keys`) |
-| `GATEWAY_CORS_ORIGINS` | `http://localhost:5173` | Origines autorisées en CORS, séparées par des virgules                       |
+| Variable               | Défaut                  | Rôle                                                                                                                               |
+| ---------------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `GATEWAY_PORT`         | `3000`                  | Port HTTP                                                                                                                          |
+| `HOST`                 | `127.0.0.1`             | `0.0.0.0` dans un conteneur                                                                                                        |
+| `NATS_URL`             | `nats://127.0.0.1:4222` | Serveur NATS                                                                                                                       |
+| `JWT_PUBLIC_KEY`       | aucune                  | Clé(s) publique(s) RS256 de `user-service`, PEM ou PEM en base64 (`pnpm jwt:keys`), séparées par des virgules pendant une rotation |
+| `GATEWAY_CORS_ORIGINS` | `http://localhost:5173` | Origines autorisées en CORS, séparées par des virgules                                                                             |
+
+Pendant une rotation de clés, `JWT_PUBLIC_KEY=<nouvelle>,<ancienne>` : un token est vérifié avec la clé que désigne son `kid`.
 
 Sans `JWT_PUBLIC_KEY`, la gateway démarre avec un avertissement : les routes publiques sont servies, les routes protégées répondent 401. Une clé fournie mais invalide (clé privée, RSA de moins de 2048 bits) empêche le démarrage.
 
@@ -71,7 +73,7 @@ Les access tokens sont signés en RS256 par `user-service` ([`auth.md`](auth.md)
 
 Les routes sont donc protégées par défaut : une route ajoutée sans décorateur demande un token.
 
-La vérification n'accepte que RS256, l'émetteur `hypeclip-user-service` et l'audience `hypeclip`. Elle refuse un token expiré, signé par une autre clé, non signé (`alg: none`), signé en HS256 avec la clé publique comme secret, ou dont les claims ne respectent pas le schéma.
+La vérification choisit la clé d'après le `kid` du token (l'empreinte RFC 7638 de la clé publique), puis n'accepte que RS256, l'émetteur `hypeclip-user-service` et l'audience `hypeclip`. Elle refuse un token sans `kid` ou dont le `kid` ne correspond à aucune clé connue, un token expiré, signé par une autre clé, non signé (`alg: none`), signé en HS256 avec la clé publique comme secret, ou dont les claims ne respectent pas le schéma.
 
 ### En attendant `@hypeclip/auth`
 
@@ -79,7 +81,7 @@ La vérification n'accepte que RS256, l'émetteur `hypeclip-user-service` et l'a
 
 ### WebSocket
 
-Les guards lisent la requête HTTP (`context.switchToHttp()`), y compris ceux de `@hypeclip/auth` : ils ne s'appliquent pas à un WebSocket. Le temps réel (US9, `realtime.md` à venir) vérifiera donc le token lui-même, à la poignée de main, avec `TokenVerifier.verify(token)`. Ce service ne dépend d'aucun transport. Après la migration, il appellera `verifyAccessToken` de `@hypeclip/auth`.
+Les guards ne lisent que la requête HTTP, y compris ceux de `@hypeclip/auth`. Comme ils sont globaux, Nest les applique aussi à un gateway WebSocket : là, ils refusent sans lire de token (`return false`), plutôt que d'échouer sur un socket. Le gateway WebSocket du temps réel (US9, `realtime.md` à venir) devra donc se marquer `@Public()` et vérifier le token lui-même, à la poignée de main, avec `TokenVerifier.verify(token)`. Il devra aussi sortir de la limite de débit HTTP (`@SkipThrottle()`), qui ne lit elle aussi que la requête HTTP. Ce service ne dépend d'aucun transport. Après la migration, il appellera `verifyAccessToken` de `@hypeclip/auth`.
 
 ## Swagger
 

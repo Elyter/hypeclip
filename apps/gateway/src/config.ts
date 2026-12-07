@@ -12,8 +12,11 @@ const DEFAULT_CORS_ORIGINS = ['http://localhost:5173']
 export interface GatewayConfig {
   corsOrigins: string[]
   host: string
-  /** Absente : la gateway démarre, mais toute route protégée répond 401. */
-  jwtPublicKey: KeyObject | undefined
+  /**
+   * Clés publiques RS256 de user-service : une seule en temps normal, la nouvelle et l'ancienne
+   * pendant une rotation. Aucune : la gateway démarre, mais toute route protégée répond 401.
+   */
+  jwtPublicKeys: KeyObject[]
   natsUrl: string
   port: number
 }
@@ -22,7 +25,11 @@ export interface GatewayConfig {
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig {
   // Une variable par service : PORT serait partagé par tous les services lancés depuis le même shell.
   const port = Number.parseInt(env.GATEWAY_PORT ?? '', 10) || DEFAULT_PORT
-  const publicKey = env.JWT_PUBLIC_KEY?.trim()
+  // Plusieurs clés séparées par des virgules pendant une rotation : `<nouvelle>,<ancienne>`.
+  const publicKeys = (env.JWT_PUBLIC_KEY ?? '')
+    .split(',')
+    .map((value) => value.trim())
+    .filter(Boolean)
   const corsOrigins = env.GATEWAY_CORS_ORIGINS?.split(',')
     .map((origin) => origin.trim())
     .filter(Boolean)
@@ -31,7 +38,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
     corsOrigins: corsOrigins?.length ? corsOrigins : DEFAULT_CORS_ORIGINS,
     host: env.HOST?.trim() || DEFAULT_HOST,
     // Une clé fournie mais invalide (clé privée, RSA trop court) empêche le démarrage.
-    jwtPublicKey: publicKey ? loadPublicKey(decodePem(publicKey)) : undefined,
+    jwtPublicKeys: publicKeys.map((value) => loadPublicKey(decodePem(value))),
     natsUrl: env.NATS_URL?.trim() || DEFAULT_NATS_URL,
     port,
   }

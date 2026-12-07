@@ -11,12 +11,16 @@ import { type AuthenticatedRequest } from './request'
 import { TokenVerifier } from './token-verifier'
 import { InvalidTokenError } from './tokens'
 
-const BEARER = /^Bearer ([\w-]+\.[\w-]+\.[\w-]+)$/
+// Le schéma est insensible à la casse (RFC 7235, section 2.1).
+const BEARER = /^Bearer ([\w-]+\.[\w-]+\.[\w-]+)$/i
 
 /**
  * Vérifie l'access token de l'en-tête `Authorization: Bearer <jwt>` et place ses claims dans
  * `request.user`. Répond 401 si le token manque ou est invalide, sauf sur une route `@Public()`.
- * HTTP seulement : un WebSocket vérifie son token avec TokenVerifier.
+ *
+ * Réservé à HTTP : dans un autre contexte (WebSocket), il refuse sans lire de token. Le guard est
+ * global, donc il s'applique aussi à un gateway WebSocket : celui-ci se marque `@Public()` et
+ * vérifie le token lui-même à la poignée de main, avec TokenVerifier.
  */
 @Injectable()
 export class JwtAuthGuard implements CanActivate {
@@ -33,6 +37,11 @@ export class JwtAuthGuard implements CanActivate {
 
     if (isPublic) {
       return true
+    }
+
+    // Refus propre (403 ou WsException selon le transport) plutôt qu'une TypeError sur un socket.
+    if (context.getType() !== 'http') {
+      return false
     }
 
     const request = context.switchToHttp().getRequest<AuthenticatedRequest>()

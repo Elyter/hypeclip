@@ -12,14 +12,14 @@ import { TokenVerifier } from './token-verifier'
  */
 @Module({})
 export class AuthModule {
-  static forRoot(options: { publicKey: KeyObject | undefined }): DynamicModule {
+  static forRoot(options: { publicKeys: readonly KeyObject[] }): DynamicModule {
     return {
       controllers: [MeController],
       exports: [TokenVerifier, JwtAuthGuard, RolesGuard],
       global: true,
       module: AuthModule,
       providers: [
-        { provide: TokenVerifier, useValue: new TokenVerifier(options.publicKey) },
+        { provide: TokenVerifier, useValue: new TokenVerifier(options.publicKeys) },
         JwtAuthGuard,
         RolesGuard,
       ],

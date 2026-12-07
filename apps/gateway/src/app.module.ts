@@ -15,11 +15,11 @@ export const RATE_LIMIT = { limit: 100, ttl: 60_000 }
 
 @Module({})
 export class AppModule {
-  static forRoot(config: Pick<GatewayConfig, 'jwtPublicKey' | 'natsUrl'>): DynamicModule {
+  static forRoot(config: Pick<GatewayConfig, 'jwtPublicKeys' | 'natsUrl'>): DynamicModule {
     return {
       controllers: [HealthController],
       imports: [
-        AuthModule.forRoot({ publicKey: config.jwtPublicKey }),
+        AuthModule.forRoot({ publicKeys: config.jwtPublicKeys }),
         NatsModule.forRoot({ natsUrl: config.natsUrl }),
         ThrottlerModule.forRoot({ throttlers: [{ name: 'default', ...RATE_LIMIT }] }),
         ClipsModule,

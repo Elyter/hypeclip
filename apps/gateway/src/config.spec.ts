@@ -3,12 +3,14 @@ import { describe, expect, it } from 'vitest'
 import { loadConfig } from './config'
 import { generateTestKeys } from './testing/tokens'
 
+const newPublicKeyBase64 = () => Buffer.from(generateTestKeys().publicKeyPem).toString('base64')
+
 describe('loadConfig', () => {
   it('a des valeurs par défaut pour le développement local', () => {
     expect(loadConfig({})).toEqual({
       corsOrigins: ['http://localhost:5173'],
       host: '127.0.0.1',
-      jwtPublicKey: undefined,
+      jwtPublicKeys: [],
       natsUrl: 'nats://127.0.0.1:4222',
       port: 3000,
     })
@@ -34,7 +36,16 @@ describe('loadConfig', () => {
     const { publicKeyPem } = generateTestKeys()
     const config = loadConfig({ JWT_PUBLIC_KEY: Buffer.from(publicKeyPem).toString('base64') })
 
-    expect(config.jwtPublicKey?.asymmetricKeyType).toBe('rsa')
+    expect(config.jwtPublicKeys).toHaveLength(1)
+    expect(config.jwtPublicKeys[0]?.asymmetricKeyType).toBe('rsa')
+  })
+
+  it('lit plusieurs clés séparées par des virgules, pendant une rotation', () => {
+    const config = loadConfig({
+      JWT_PUBLIC_KEY: `${newPublicKeyBase64()}, ${newPublicKeyBase64()}`,
+    })
+
+    expect(config.jwtPublicKeys).toHaveLength(2)
   })
 
   it('refuse de démarrer avec une clé privée à la place de la clé publique', () => {

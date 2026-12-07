@@ -1,10 +1,10 @@
 import jwt from 'jsonwebtoken'
-import { generateKeyPairSync } from 'node:crypto'
+import { createHash, generateKeyPairSync } from 'node:crypto'
 import { beforeAll, describe, expect, it } from 'vitest'
 
 import { generateTestKeys, signTestToken, type TestKeys, VIEWER } from '../testing/tokens'
 import { TokenVerifier } from './token-verifier'
-import { decodePem, InvalidTokenError, loadPublicKey, verifyAccessToken } from './tokens'
+import { decodePem, InvalidTokenError, keyId, loadPublicKey, verifyAccessToken } from './tokens'
 
 describe('verifyAccessToken', () => {
   let keys: TestKeys
@@ -48,12 +48,55 @@ describe('verifyAccessToken', () => {
   ])('refuse un token %s', (_case, makeToken) => {
     expect(() => verifyAccessToken(makeToken(), keys.publicKey)).toThrow(InvalidTokenError)
   })
+  it('refuse un token sans kid, même bien signé', () => {
+    const token = jwt.sign({ role: VIEWER.role }, keys.privateKey, {
+      algorithm: 'RS256',
+      audience: 'hypeclip',
+      issuer: 'hypeclip-user-service',
+      subject: VIEWER.sub,
+    })
+
+    expect(jwt.decode(token, { complete: true })?.header.kid).toBeUndefined()
+    expect(() => verifyAccessToken(token, keys.publicKey)).toThrow('sans kid')
+  })
+
+  it('refuse un token dont le kid désigne une autre clé que celle qui l’a signé', () => {
+    const token = signTestToken(otherKeys.privateKey, VIEWER, { keyid: keyId(keys.publicKey) })
+
+    expect(() => verifyAccessToken(token, [keys.publicKey])).toThrow(InvalidTokenError)
+  })
+
+  it('choisit la clé par kid pendant une rotation : la nouvelle et l’ancienne', () => {
+    const publicKeys = [otherKeys.publicKey, keys.publicKey]
+
+    expect(verifyAccessToken(signTestToken(keys.privateKey), publicKeys)).toEqual(VIEWER)
+    expect(verifyAccessToken(signTestToken(otherKeys.privateKey), publicKeys)).toEqual(VIEWER)
+  })
+})
+
+describe('keyId', () => {
+  it('est identique pour la clé privée et la clé publique d’une paire', () => {
+    const { privateKey, publicKey } = generateTestKeys()
+
+    expect(keyId(privateKey)).toBe(keyId(publicKey))
+    expect(keyId(publicKey)).toMatch(/^[\w-]{43}$/)
+  })
+
+  it('suit la RFC 7638 : empreinte du JWK canonique { e, kty, n }', () => {
+    const { publicKey } = generateTestKeys()
+    const { e, n } = publicKey.export({ format: 'jwk' })
+    const expected = createHash('sha256')
+      .update(`{"e":"${e}","kty":"RSA","n":"${n}"}`)
+      .digest('base64url')
+
+    expect(keyId(publicKey)).toBe(expected)
+  })
 })
 
 describe('TokenVerifier', () => {
   it('refuse tout token sans clé publique', () => {
     const { privateKey } = generateTestKeys()
-    const verifier = new TokenVerifier(undefined)
+    const verifier = new TokenVerifier([])
 
     expect(verifier.enabled).toBe(false)
     expect(() => verifier.verify(signTestToken(privateKey))).toThrow(InvalidTokenError)

@@ -9,7 +9,7 @@ async function bootstrap() {
   const config = loadConfig()
   const app = await NestFactory.create(AppModule.forRoot(config))
 
-  if (!config.jwtPublicKey) {
+  if (config.jwtPublicKeys.length === 0) {
     new Logger('Gateway').warn(
       'JWT_PUBLIC_KEY absente : les routes protégées répondront 401 (docs/gateway.md)',
     )

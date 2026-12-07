@@ -45,7 +45,7 @@ async function startGateway(options: { withPublicKey?: boolean } = {}) {
   const moduleRef = await Test.createTestingModule({
     imports: [
       AppModule.forRoot({
-        jwtPublicKey: options.withPublicKey === false ? undefined : keys.publicKey,
+        jwtPublicKeys: options.withPublicKey === false ? [] : [keys.publicKey],
         natsUrl: 'nats://127.0.0.1:4222',
       }),
       AdminOnlyModule,

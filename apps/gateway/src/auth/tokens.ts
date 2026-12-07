@@ -1,8 +1,8 @@
 import jwt from 'jsonwebtoken'
-// Copie temporaire de la vérification de @hypeclip/auth (PR #35) : mêmes constantes, mêmes claims.
-// À supprimer quand le package sera mergé : importer verifyAccessToken et loadPublicKey depuis
-// @hypeclip/auth à la place.
-import { createPublicKey, type KeyObject } from 'node:crypto'
+// Copie temporaire de la vérification de @hypeclip/auth (PR #35, head 0ffc0fa) : mêmes constantes,
+// mêmes claims, même choix de clé par `kid`. À supprimer quand le package sera mergé : importer
+// verifyAccessToken, keyId et loadPublicKey depuis @hypeclip/auth à la place.
+import { createHash, createPublicKey, KeyObject } from 'node:crypto'
 import { z } from 'zod'
 
 /** Seul algorithme accepté : signature RSA, la gateway n'a que la clé publique. */
@@ -11,6 +11,7 @@ export const JWT_ISSUER = 'hypeclip-user-service'
 export const JWT_AUDIENCE = 'hypeclip'
 
 const MIN_MODULUS_LENGTH = 2048
+const keyIds = new WeakMap<KeyObject, string>()
 
 /** Rôles d'un utilisateur, comme `roleSchema` de @hypeclip/contracts (PR #35). */
 export const roleSchema = z.enum(['admin', 'streamer', 'viewer'])
@@ -43,6 +44,30 @@ export function decodePem(value: string): string {
   return pem.replaceAll(String.raw`\n`, '\n')
 }
 
+/**
+ * Identifiant d'une paire de clés, porté par le champ `kid` des tokens : l'empreinte RFC 7638 de la
+ * clé publique (SHA-256 du JWK canonique, en base64url). Identique pour la clé privée et la clé
+ * publique d'une même paire.
+ */
+export function keyId(key: KeyObject): string {
+  const cached = keyIds.get(key)
+
+  if (cached) {
+    return cached
+  }
+
+  const publicKey = key.type === 'private' ? createPublicKey(key) : key
+  const { e, n } = publicKey.export({ format: 'jwk' })
+  // RFC 7638 : membres obligatoires seulement, dans l'ordre lexicographique, sans espace.
+  const id = createHash('sha256')
+    .update(JSON.stringify({ e, kty: 'RSA', n }))
+    .digest('base64url')
+
+  keyIds.set(key, id)
+
+  return id
+}
+
 /** Charge la clé publique RSA qui vérifie les JWT. Refuse une clé privée. */
 export function loadPublicKey(pem: string): KeyObject {
   // createPublicKey accepte aussi une clé privée et en dérive la publique : on refuse, pour qu'une
@@ -61,8 +86,23 @@ export function loadPublicKey(pem: string): KeyObject {
   return key
 }
 
-/** Vérifie un access token avec la clé publique et renvoie ses claims. Lève InvalidTokenError sinon. */
-export function verifyAccessToken(token: string, publicKey: KeyObject): AccessTokenClaims {
+/**
+ * Vérifie un access token et renvoie ses claims. Lève InvalidTokenError sinon. La clé est choisie
+ * parmi `publicKeys` d'après le `kid` du token : pendant une rotation, la gateway accepte l'ancienne
+ * et la nouvelle clé. Un token sans `kid` est refusé.
+ */
+export function verifyAccessToken(
+  token: string,
+  publicKeys: KeyObject | readonly KeyObject[],
+): AccessTokenClaims {
+  const kid = jwt.decode(token, { complete: true })?.header.kid
+  const keys = publicKeys instanceof KeyObject ? [publicKeys] : publicKeys
+  const publicKey = kid ? keys.find((key) => keyId(key) === kid) : undefined
+
+  if (!publicKey) {
+    throw new InvalidTokenError('Token sans kid ou signé par une clé inconnue')
+  }
+
   let payload: unknown
 
   try {
