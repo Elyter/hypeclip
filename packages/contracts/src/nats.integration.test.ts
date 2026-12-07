@@ -26,8 +26,9 @@ describe('NATS avec les contrats', () => {
   })
 
   afterAll(async () => {
-    await publisher.drain()
-    await subscriber.drain()
+    // Si NATS n'est pas lancé, `connect` a échoué dans beforeAll : on ne masque pas cette erreur.
+    await publisher?.drain()
+    await subscriber?.drain()
   })
 
   it('transporte un événement validé de bout en bout', async () => {
