@@ -25,6 +25,7 @@ Les tâches sont les issues GitHub du repo `Elyter/hypeclip`, avec leurs critèr
 - Conventional commits, en anglais, vérifiés par commitlint : `feat(front): add clip feed page`. Scope = l'app ou le package.
 - Toute modification passe par une PR relue par une autre personne, sans squash. Le titre de la PR suit le même format (il devient le commit de merge). Remplir `.github/pull_request_template.md`.
 - Ne commit et ne push que si César le demande.
+- Aucune mention de Claude ou d'un assistant IA dans les commits (pas de trailer `Co-Authored-By`), ni dans les titres et descriptions de PR (pas de ligne « Generated with »). Le commit de merge reprend le titre et la description de la PR.
 
 ## Stack et commandes
 
