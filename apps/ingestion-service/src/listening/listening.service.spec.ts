@@ -1,5 +1,5 @@
 import { Logger } from '@nestjs/common'
-import { beforeAll, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import type { IngestionConfig } from '../config/ingestion-config'
 import type { LiveChannel } from './lease-store'
@@ -373,6 +373,129 @@ describe('ListeningService', () => {
     const { listener } = await cluster.spawn('a')
 
     expect(listener.listening.size).toBe(3)
+  })
+
+  it('ne reprend pas un bail à son nom qui a expiré entre la lecture et le renouvellement', async () => {
+    const redis = new FakeRedis()
+
+    redis.live = liveChannels(1)
+    redis.setLease(redis.live[0]!.id, 'a')
+
+    class ExpiringStore extends InMemoryLeaseStore {
+      override renew(): Promise<boolean> {
+        return Promise.resolve(false)
+      }
+    }
+
+    const listener = new FakeListener()
+    const service = new ListeningService(
+      { instanceId: 'a' } as IngestionConfig,
+      new ExpiringStore(redis),
+      new InMemoryLiveChannelSource(redis),
+      listener,
+      { clock: () => redis.now },
+    )
+
+    await service.tick(true)
+
+    // Le bail n'est plus à nous : pas d'écoute (une autre instance pourrait déjà l'avoir prise).
+    expect(service.heldChannels()).toEqual([])
+    expect(listener.listening.size).toBe(0)
+  })
+
+  it("ne compte pas une écoute qui n'a pas démarré dans le nombre de chaînes prises", async () => {
+    const redis = new FakeRedis()
+
+    redis.live = liveChannels(4)
+    // Une deuxième instance vivante : la part est de 2 chaînes.
+    redis.beat('b')
+
+    const cluster = createCluster(redis)
+    const listener = new FakeListener()
+
+    listener.rejectStarts = 1
+
+    const service = new ListeningService(
+      { instanceId: 'a' } as IngestionConfig,
+      new InMemoryLeaseStore(redis),
+      new InMemoryLiveChannelSource(redis),
+      listener,
+      { clock: () => redis.now },
+    )
+
+    await service.tick(true)
+
+    expect(cluster.nodes.size).toBe(0)
+    expect(listener.listening.size).toBe(2)
+  })
+
+  it('rend ses chaînes quand son écoute est en échec, pour que les autres les prennent', async () => {
+    const redis = new FakeRedis()
+
+    redis.live = liveChannels(4)
+
+    const cluster = createCluster(redis)
+    const a = await cluster.spawn('a')
+
+    expect(a.listener.listening.size).toBe(4)
+
+    a.listener.failed = new Error('Chat Twitch injoignable depuis 61 s')
+    await cluster.advance(TICK_MS)
+
+    expect(a.listener.listening.size).toBe(0)
+    expect(a.service.failure()?.message).toMatch(/injoignable/)
+    expect(redis.live.map((channel) => redis.leaseOwner(channel.id))).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ])
+
+    // Une instance en bonne santé les reprend, la première n'en reprend aucune.
+    const b = await cluster.spawn('b')
+
+    await cluster.advance(TICK_MS * 3)
+
+    expect(b.listener.listening.size).toBe(4)
+    expect(a.listener.listening.size).toBe(0)
+  })
+
+  describe('quand Redis ne répond plus (commandes sans réponse)', () => {
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it("la garde coupe l'écoute avant l'expiration du bail, même si le tour est bloqué", async () => {
+      vi.useFakeTimers()
+
+      const redis = new FakeRedis()
+
+      redis.live = liveChannels(3)
+
+      const listener = new FakeListener()
+      const service = new ListeningService(
+        { instanceId: 'a' } as IngestionConfig,
+        new InMemoryLeaseStore(redis),
+        new InMemoryLiveChannelSource(redis),
+        listener,
+        { intervalMs: 3000 },
+      )
+
+      await service.start()
+      expect(listener.listening.size).toBe(3)
+
+      redis.hang = true
+      // Le tour suivant se bloque sur le heartbeat : seule la garde, sur son minuteur, peut agir.
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(listener.listening.size).toBe(3)
+
+      await vi.advanceTimersByTimeAsync(6000)
+      // 9 s après le dernier renouvellement : avant les 10 s du bail.
+      expect(listener.listening.size).toBe(0)
+
+      redis.hang = false
+      await service.stop()
+    })
   })
 
   it("rend le bail quand l'écoute ne peut pas démarrer, pour qu'une autre instance essaie", async () => {

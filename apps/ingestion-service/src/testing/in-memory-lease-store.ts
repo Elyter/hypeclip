@@ -6,16 +6,26 @@ import type { LiveChannelSource } from '../listening/live-channels'
 
 /** Écoute factice : retient les chaînes en cours d'écoute. */
 export class FakeListener implements ChannelListener {
+  /** Erreur de l'écoute (Twitch injoignable...), remontée par `failure()`. */
+  failed: Error | undefined
   readonly listening = new Set<string>()
+  /** Nombre de démarrages à refuser avant d'accepter. */
+  rejectStarts = 0
   startError: Error | undefined
 
   failure(): Error | undefined {
-    return undefined
+    return this.failed
   }
 
   start(channel: LiveChannel): void {
     if (this.startError) {
       throw this.startError
+    }
+
+    if (this.rejectStarts > 0) {
+      this.rejectStarts -= 1
+
+      throw new Error('IRC refusé')
     }
 
     this.listening.add(channel.id)
@@ -34,6 +44,8 @@ export class FakeListener implements ChannelListener {
  */
 export class FakeRedis {
   down = false
+  /** Redis ne répond plus : les commandes restent en attente, sans erreur. */
+  hang = false
   /** Instances connues (le set ingestion:instances). */
   readonly known = new Set<string>()
   live: LiveChannel[] = []
@@ -145,6 +157,10 @@ export class InMemoryLeaseStore implements LeaseStore {
   }
 
   private guard<T>(operation: () => T): Promise<T> {
+    if (this.redis.hang) {
+      return new Promise<T>(() => {})
+    }
+
     if (this.redis.down) {
       return Promise.reject(new Error('Redis coupé'))
     }

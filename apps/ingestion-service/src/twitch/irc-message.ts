@@ -83,7 +83,8 @@ export function toChatMessage(message: IrcMessage): ChatMessageReceived | undefi
     return undefined
   }
 
-  if (!Number.isFinite(timestamp)) {
+  // Un tag vide donne 0 (1970) : ce n'est pas une date d'envoi.
+  if (!Number.isFinite(timestamp) || timestamp <= 0) {
     return undefined
   }
 

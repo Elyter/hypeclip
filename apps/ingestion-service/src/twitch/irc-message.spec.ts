@@ -83,6 +83,9 @@ describe('toChatMessage', () => {
     ['sans identifiant de chaîne', PRIVMSG.replace('room-id=12345;', '')],
     ['sans auteur', PRIVMSG.replace(';user-id=777', '')],
     ['sans date', PRIVMSG.replace('tmi-sent-ts=1790000000123;', '')],
+    ['avec une date vide', PRIVMSG.replace('tmi-sent-ts=1790000000123', 'tmi-sent-ts=')],
+    ['avec une date à zéro', PRIVMSG.replace('tmi-sent-ts=1790000000123', 'tmi-sent-ts=0')],
+    ['avec une date illisible', PRIVMSG.replace('tmi-sent-ts=1790000000123', 'tmi-sent-ts=hier')],
     ['dans un message privé', PRIVMSG.replace('#Streamer', 'moi')],
     ['pour une autre commande', PRIVMSG.replace('PRIVMSG', 'USERNOTICE')],
   ])('ignore un message %s', (_label, line) => {

@@ -21,6 +21,26 @@ end
 return 0
 `
 
+/**
+ * Instances dont le signal de vie existe encore, et retrait des autres de la liste. En un seul
+ * script : une instance qui fait son heartbeat entre la lecture et le retrait ne serait sinon
+ * retirée à tort, et les autres compteraient une instance de moins pendant un tour.
+ */
+const ALIVE_SCRIPT = `
+local alive = {}
+for _, member in ipairs(redis.call('SMEMBERS', KEYS[1])) do
+  if redis.call('EXISTS', ARGV[1] .. member) == 1 then
+    alive[#alive + 1] = member
+  else
+    redis.call('SREM', KEYS[1], member)
+  end
+end
+return alive
+`
+
+/** Préfixe des signaux de vie, pour les construire dans le script sans quitter redisKeys. */
+const INSTANCE_KEY_PREFIX = redisKeys.ingestion.instance('x').slice(0, -1)
+
 /** Baux et signaux de vie dans Redis. Les clés sont décrites dans docs/redis.md. */
 @Injectable()
 export class RedisLeaseStore implements LeaseStore {
@@ -39,57 +59,34 @@ export class RedisLeaseStore implements LeaseStore {
   }
 
   async aliveInstances(): Promise<string[]> {
-    const { client } = this.redis
-    const known = await client.smembers(redisKeys.ingestion.instances())
+    const alive = await this.redis.client.eval(
+      ALIVE_SCRIPT,
+      1,
+      redisKeys.ingestion.instances(),
+      INSTANCE_KEY_PREFIX,
+    )
 
-    if (known.length === 0) {
-      return []
-    }
-
-    const pipeline = client.pipeline()
-
-    for (const instance of known) {
-      pipeline.exists(redisKeys.ingestion.instance(instance))
-    }
-
-    const results = (await pipeline.exec()) ?? []
-    const alive: string[] = []
-    const dead: string[] = []
-
-    for (const [index, instance] of known.entries()) {
-      const [error, exists] = results[index] ?? [undefined, 0]
-
-      if (error) {
-        throw error
-      }
-
-      ;(exists === 1 ? alive : dead).push(instance)
-    }
-
-    // Une instance arrêtée sans prévenir disparaît de la liste au premier tour qui la constate.
-    if (dead.length > 0) {
-      await client.srem(redisKeys.ingestion.instances(), ...dead)
-    }
-
-    return alive
+    return alive as string[]
   }
 
   async heartbeat(instanceId: string): Promise<void> {
-    const { client } = this.redis
-
-    await client
+    const results = await this.redis.client
       .multi()
       .set(redisKeys.ingestion.instance(instanceId), '1', 'EX', redisTtlSeconds.ingestionInstance)
       .sadd(redisKeys.ingestion.instances(), instanceId)
       .exec()
+
+    throwOnFailure(results)
   }
 
   async leave(instanceId: string): Promise<void> {
-    await this.redis.client
+    const results = await this.redis.client
       .multi()
       .del(redisKeys.ingestion.instance(instanceId))
       .srem(redisKeys.ingestion.instances(), instanceId)
       .exec()
+
+    throwOnFailure(results)
   }
 
   async owners(channelIds: string[]): Promise<Map<string, string | undefined>> {
@@ -123,5 +120,14 @@ export class RedisLeaseStore implements LeaseStore {
     )
 
     return renewed === 1
+  }
+}
+
+/** `exec()` d'une transaction ne rejette pas si une commande échoue : on lit chaque résultat. */
+function throwOnFailure(results: [error: Error | null, result: unknown][] | null): void {
+  for (const [error] of results ?? []) {
+    if (error) {
+      throw error
+    }
   }
 }

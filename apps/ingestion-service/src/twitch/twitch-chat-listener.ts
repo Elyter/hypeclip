@@ -20,6 +20,8 @@ export interface ChatSocket {
 export type SocketFactory = (url: string) => ChatSocket
 
 export interface TwitchChatListenerOptions {
+  /** Horloge en ms, remplaçable dans les tests. */
+  clock?: () => number
   /** Silence maximal avant de recroire la connexion morte. Twitch envoie un PING toutes les 5 min. */
   idleTimeoutMs?: number
   /** Délai entre deux JOIN : Twitch limite à 20 JOIN par tranche de 10 s. */
@@ -28,6 +30,8 @@ export interface TwitchChatListenerOptions {
   reconnectMaxMs?: number
   reconnectMinMs?: number
   socketFactory?: SocketFactory
+  /** Sans connexion établie depuis ce délai, l'écoute se déclare en échec (santé 503, baux rendus). */
+  unhealthyAfterMs?: number
   url?: string
 }
 
@@ -50,30 +54,51 @@ export class TwitchChatListener implements ChannelListener {
   private ready = false
   private reconnectTimer: NodeJS.Timeout | undefined
   private socket: ChatSocket | undefined
+  /** Depuis quand des chaînes sont attendues sans connexion établie (`undefined` : tout va bien). */
+  private unavailableSince: number | undefined
   /** login -> identifiant des chaînes à écouter. */
   private readonly wanted = new Map<string, string>()
 
   constructor(options: TwitchChatListenerOptions) {
     this.options = {
+      clock: () => Date.now(),
       idleTimeoutMs: 6 * 60_000,
       joinIntervalMs: 600,
       reconnectMaxMs: 30_000,
       reconnectMinMs: 1000,
       socketFactory: defaultSocketFactory,
+      unhealthyAfterMs: 60_000,
       url: DEFAULT_URL,
       ...options,
     }
   }
 
+  /**
+   * Erreur quand Twitch est injoignable depuis trop longtemps (DNS, pare-feu sortant, panne) : sans
+   * elle, l'instance garderait ses baux sans rien écouter et resterait « en bonne santé ».
+   */
   failure(): Error | undefined {
-    return undefined
+    if (this.unavailableSince === undefined) {
+      return undefined
+    }
+
+    const downMs = this.options.clock() - this.unavailableSince
+
+    return downMs > this.options.unhealthyAfterMs
+      ? new Error(`Chat Twitch injoignable depuis ${Math.round(downMs / 1000)} s`)
+      : undefined
   }
 
   start(channel: LiveChannel): void {
     this.wanted.set(channel.login, channel.id)
 
     if (this.socket === undefined) {
-      this.open()
+      // Une reconnexion est déjà prévue : elle rejoindra aussi cette chaîne. En lancer une autre
+      // ici ferait une tentative à chaque tour de coordination au lieu d'espacer les essais.
+      if (this.reconnectTimer === undefined) {
+        this.unavailableSince ??= this.options.clock()
+        this.open()
+      }
     } else if (this.ready) {
       this.joinQueue.push(channel.login)
       this.pump()
@@ -109,11 +134,14 @@ export class TwitchChatListener implements ChannelListener {
     this.ready = false
     this.joinQueue = []
     clearTimeout(this.joinTimer)
+    this.joinTimer = undefined
     clearTimeout(this.idleTimer)
 
     if (this.wanted.size === 0) {
       return
     }
+
+    this.unavailableSince ??= this.options.clock()
 
     const delay = Math.min(
       this.options.reconnectMaxMs,
@@ -123,6 +151,8 @@ export class TwitchChatListener implements ChannelListener {
     this.attempt += 1
     this.logger.warn(`Connexion IRC fermée : nouvelle tentative dans ${delay} ms`)
     this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = undefined
+
       if (this.socket === undefined && this.wanted.size > 0) {
         this.open()
       }
@@ -140,6 +170,7 @@ export class TwitchChatListener implements ChannelListener {
       case '001': {
         this.ready = true
         this.attempt = 0
+        this.unavailableSince = undefined
         this.joinQueue = [...this.wanted.keys()]
         this.logger.log(`Connecté au chat Twitch : ${this.joinQueue.length} chaîne(s) à rejoindre`)
         this.pump()
@@ -175,6 +206,7 @@ export class TwitchChatListener implements ChannelListener {
 
   private open(): void {
     clearTimeout(this.reconnectTimer)
+    this.reconnectTimer = undefined
 
     const socket = this.options.socketFactory(this.options.url)
 
@@ -260,6 +292,8 @@ export class TwitchChatListener implements ChannelListener {
     this.joinTimer = undefined
     clearTimeout(this.idleTimer)
     clearTimeout(this.reconnectTimer)
+    this.reconnectTimer = undefined
+    this.unavailableSince = undefined
     socket?.close()
   }
 }

@@ -126,6 +126,28 @@ describe('coordination des écoutes (Redis)', () => {
     await redis.onApplicationShutdown()
   })
 
+  it('ne garde que les instances vivantes, et retire les autres de la liste', async () => {
+    const { redis } = join('alive')
+
+    await redis.connect()
+
+    const store = new RedisLeaseStore(redis)
+    const ghost = `ghost-${RUN}`
+
+    await store.heartbeat(`alive-${RUN}`)
+    await redis.client.sadd(redisKeys.ingestion.instances(), ghost)
+
+    const alive = await store.aliveInstances()
+
+    expect(alive).toContain(`alive-${RUN}`)
+    expect(alive).not.toContain(ghost)
+    expect(await redis.client.sismember(redisKeys.ingestion.instances(), ghost)).toBe(0)
+
+    await store.leave(`alive-${RUN}`)
+    nodes.delete('alive')
+    await redis.onApplicationShutdown()
+  })
+
   it('répartit les chaînes entre trois instances, chacune écoutée une seule fois', async () => {
     for (const name of ['a', 'b', 'c']) {
       const { redis, service } = join(name)

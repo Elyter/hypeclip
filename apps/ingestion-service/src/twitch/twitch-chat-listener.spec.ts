@@ -49,11 +49,11 @@ function message(login: string, roomId: string, id: string, text = 'POG'): strin
   )
 }
 
-function setup(options: { joinIntervalMs?: number } = {}) {
+function setup(options: { idleTimeoutMs?: number; joinIntervalMs?: number } = {}) {
   const sockets: FakeSocket[] = []
   const published: ChatMessageReceived[] = []
   const listener = new TwitchChatListener({
-    idleTimeoutMs: 60_000,
+    idleTimeoutMs: options.idleTimeoutMs ?? 60_000,
     joinIntervalMs: options.joinIntervalMs ?? 10,
     publish: (chat) => {
       published.push(chat)
@@ -291,6 +291,108 @@ describe('TwitchChatListener', () => {
     await vi.advanceTimersByTimeAsync(100)
     expect(sockets).toHaveLength(2)
     await listener.stop('1')
+  })
+
+  it('rejoint toutes les chaînes après une reconnexion, même si des JOIN étaient en attente', async () => {
+    vi.useFakeTimers()
+
+    const { listener, sockets } = setup({ joinIntervalMs: 600 })
+
+    for (let index = 0; index < 50; index += 1) {
+      listener.start({ id: String(index), login: `chaine${index}` })
+    }
+
+    sockets[0]!.welcome()
+    // 5 s : une dizaine de JOIN partis, il en reste, avec un minuteur d'espacement en cours.
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(joins(sockets[0]!).length).toBeLessThan(50)
+
+    sockets[0]!.receive(':tmi.twitch.tv RECONNECT')
+    await vi.advanceTimersByTimeAsync(100)
+    sockets[1]!.welcome()
+    await vi.advanceTimersByTimeAsync(50 * 600)
+
+    expect(joins(sockets[1]!)).toHaveLength(50)
+
+    for (let index = 0; index < 50; index += 1) {
+      await listener.stop(String(index))
+    }
+  })
+
+  it("ne lance pas une connexion de plus quand une chaîne arrive pendant l'attente d'une reconnexion", async () => {
+    vi.useFakeTimers()
+
+    const { listener, sockets } = setup()
+
+    listener.start({ id: '1', login: 'alpha' })
+    sockets[0]!.emit('close')
+
+    for (let index = 2; index < 6; index += 1) {
+      listener.start({ id: String(index), login: `chaine${index}` })
+      await vi.advanceTimersByTimeAsync(10)
+    }
+
+    // Une seule reconnexion, à l'heure prévue (100 ms), pas une par chaîne ajoutée.
+    expect(sockets).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(100)
+    expect(sockets).toHaveLength(2)
+    sockets[1]!.welcome()
+    await vi.advanceTimersByTimeAsync(10 * 600)
+    expect(joins(sockets[1]!)).toHaveLength(5)
+
+    for (let index = 1; index < 6; index += 1) {
+      await listener.stop(String(index))
+    }
+  })
+
+  describe('failure', () => {
+    it('ne dit rien tant que la connexion est récente, puis signale Twitch injoignable', async () => {
+      vi.useFakeTimers()
+
+      const { listener, sockets } = setup()
+
+      expect(listener.failure()).toBeUndefined()
+
+      listener.start({ id: '1', login: 'alpha' })
+      await vi.advanceTimersByTimeAsync(59_000)
+      expect(listener.failure()).toBeUndefined()
+
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(listener.failure()?.message).toMatch(/injoignable depuis 6\d s/)
+
+      // La connexion revient : plus d'erreur.
+      sockets.at(-1)!.welcome()
+      expect(listener.failure()).toBeUndefined()
+      await listener.stop('1')
+    })
+
+    it('compte depuis la coupure, pas depuis le départ', async () => {
+      vi.useFakeTimers()
+
+      const { listener, sockets } = setup({ idleTimeoutMs: 3_600_000 })
+
+      listener.start({ id: '1', login: 'alpha' })
+      sockets[0]!.welcome()
+      await vi.advanceTimersByTimeAsync(10 * 60_000)
+      expect(listener.failure()).toBeUndefined()
+
+      sockets[0]!.emit('close')
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(listener.failure()).toBeUndefined()
+      await listener.stop('1')
+    })
+
+    it("ne dit rien quand plus aucune chaîne n'est attendue", async () => {
+      vi.useFakeTimers()
+
+      const { listener } = setup()
+
+      listener.start({ id: '1', login: 'alpha' })
+      await listener.stop('1')
+      await vi.advanceTimersByTimeAsync(10 * 60_000)
+
+      expect(listener.failure()).toBeUndefined()
+    })
   })
 
   it('survit à une erreur de publication', async () => {

@@ -14,6 +14,9 @@ export class RedisService implements OnApplicationShutdown {
   constructor(@Inject(INGESTION_CONFIG) config: IngestionConfig) {
     // Sans REDIS_URL (pas de source de chat), le client n'est jamais connecté : lazyConnect.
     this.client = new Redis(config.redisUrl ?? 'redis://127.0.0.1:6379', {
+      // Une commande sans réponse échoue au bout de 2 s : une connexion à moitié ouverte ne doit pas
+      // bloquer un tour de coordination (et l'arrêt du service) pendant que les baux expirent.
+      commandTimeout: 2000,
       enableOfflineQueue: false,
       lazyConnect: true,
       maxRetriesPerRequest: 1,

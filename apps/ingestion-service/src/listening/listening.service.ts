@@ -13,6 +13,8 @@ export const LISTENING_OPTIONS = Symbol('LISTENING_OPTIONS')
 export interface ListeningOptions {
   /** Horloge en ms. Remplacée par une horloge virtuelle dans les tests. */
   clock?: () => number
+  /** Intervalle de la garde, qui tourne sur son propre minuteur : un tour bloqué ne la retarde pas. */
+  fenceCheckMs?: number
   /** Après ce délai sans renouvellement réussi, on arrête d'écouter : le bail va expirer. */
   fenceMs?: number
   /** Délai entre deux tours. Bail 10 s : une instance arrêtée est remplacée en 10 s + un tour. */
@@ -23,6 +25,8 @@ const TTL_MS = redisTtlSeconds.ingestionLease * 1000
 const DEFAULT_INTERVAL_MS = 3000
 // Marge de 2 s avant l'expiration du bail : on cesse d'écouter avant qu'une autre instance le prenne.
 const DEFAULT_FENCE_MS = TTL_MS - 2000
+// Garde + intervalle de contrôle (8 s + 1 s) restent sous les 10 s du bail.
+const DEFAULT_FENCE_CHECK_MS = 1000
 
 /**
  * Garantit qu'une chaîne en live est écoutée par une seule instance, et que les chaînes sont
@@ -42,7 +46,9 @@ const DEFAULT_FENCE_MS = TTL_MS - 2000
 export class ListeningService {
   private readonly abort = new AbortController()
   private readonly clock: () => number
+  private readonly fenceCheckMs: number
   private readonly fenceMs: number
+  private fenceTimer: NodeJS.Timeout | undefined
   private readonly held = new Map<string, { login: string; renewedAt: number }>()
   private readonly instanceId: string
   private readonly intervalMs: number
@@ -58,6 +64,7 @@ export class ListeningService {
     @Optional() @Inject(LISTENING_OPTIONS) options: ListeningOptions = {},
   ) {
     this.clock = options.clock ?? (() => Date.now())
+    this.fenceCheckMs = options.fenceCheckMs ?? DEFAULT_FENCE_CHECK_MS
     this.fenceMs = options.fenceMs ?? DEFAULT_FENCE_MS
     this.instanceId = config.instanceId
     this.intervalMs = options.intervalMs ?? DEFAULT_INTERVAL_MS
@@ -85,12 +92,21 @@ export class ListeningService {
   /** Premier tour, attendu : Redis injoignable se voit au démarrage. Les suivants tournent seuls. */
   async start(): Promise<void> {
     await this.tick(true)
+    // Sur son propre minuteur : si Redis ne répond plus, le tour en cours ne rend jamais la main,
+    // et la garde doit quand même couper l'écoute avant l'expiration du bail.
+    this.fenceTimer = setInterval(() => {
+      this.fence().catch((error: unknown) => {
+        this.logger.error(`Garde des baux en échec : ${(error as Error).message}`)
+      })
+    }, this.fenceCheckMs)
+    this.fenceTimer.unref()
     this.loop = this.run()
   }
 
   /** Arrête les écoutes et rend les baux : les autres instances reprennent sans attendre 10 s. */
   async stop(): Promise<void> {
     this.abort.abort()
+    clearInterval(this.fenceTimer)
     await this.loop
 
     for (const channelId of this.held.keys()) {
@@ -120,8 +136,55 @@ export class ListeningService {
     await this.fence()
   }
 
-  /** Commence l'écoute. Si elle ne démarre pas, le bail est rendu pour qu'une autre instance essaie. */
-  private begin(channel: LiveChannel): void {
+  /** Prend des chaînes libres, dans l'ordre, jusqu'à `quota` écoutes démarrées. */
+  private async acquireFree(candidates: LiveChannel[], quota: number): Promise<void> {
+    let acquired = 0
+
+    for (const channel of candidates) {
+      if (acquired >= quota) {
+        break
+      }
+
+      const leaseAt = this.clock()
+
+      // Une écoute qui n'a pas pu démarrer ne compte pas : l'instance essaie la chaîne suivante.
+      if (
+        (await this.store.acquire(channel.id, this.instanceId)) &&
+        (await this.begin(channel, leaseAt))
+      ) {
+        acquired += 1
+      }
+    }
+  }
+
+  /**
+   * Un bail à notre nom sans écoute : instance redémarrée avec le même nom, ou écoute coupée par la
+   * garde. On reprend l'écoute plutôt que de laisser la chaîne sans personne 10 s, mais seulement
+   * après avoir prolongé le bail : son TTL restant peut être court, voire écoulé.
+   */
+  private async adoptOwned(
+    live: LiveChannel[],
+    owners: Map<string, string | undefined>,
+  ): Promise<void> {
+    for (const channel of live) {
+      if (owners.get(channel.id) !== this.instanceId || this.held.has(channel.id)) {
+        continue
+      }
+
+      const leaseAt = this.clock()
+
+      if (await this.store.renew(channel.id, this.instanceId)) {
+        await this.begin(channel, leaseAt)
+      }
+    }
+  }
+
+  /**
+   * Commence l'écoute. `leaseAt` est l'instant où le bail a été pris ou prolongé, relevé avant la
+   * requête : le TTL de Redis court depuis ce moment, pas depuis la réponse. Si l'écoute ne démarre
+   * pas, le bail est rendu pour qu'une autre instance essaie. Vrai si l'écoute a démarré.
+   */
+  private async begin(channel: LiveChannel, leaseAt: number): Promise<boolean> {
     try {
       this.listener.start(channel)
     } catch (error) {
@@ -129,17 +192,34 @@ export class ListeningService {
         `Écoute de ${channel.login} impossible : ${(error as Error).message}`,
         (error as Error).stack,
       )
-      void this.store.release(channel.id, this.instanceId).catch(() => {})
+
+      try {
+        await this.store.release(channel.id, this.instanceId)
+      } catch {
+        // Le bail expirera seul en 10 s.
+      }
+
+      return false
+    }
+
+    this.held.set(channel.id, { login: channel.login, renewedAt: leaseAt })
+    this.logger.log(`Écoute de ${channel.login} (${channel.id})`)
+
+    return true
+  }
+
+  private async coordinate(): Promise<void> {
+    // Une écoute en échec (Twitch injoignable, publication impossible) : mieux vaut rendre les
+    // chaînes et sortir de la liste des instances que les garder sans rien lire. Les autres
+    // instances ne comptent plus celle-ci dans le partage, et la reprennent à son retour.
+    if (this.listener.failure()) {
+      await this.leavePool()
 
       return
     }
 
-    this.held.set(channel.id, { login: channel.login, renewedAt: this.clock() })
-    this.logger.log(`Écoute de ${channel.login} (${channel.id})`)
-  }
-
-  private async coordinate(): Promise<void> {
     await this.store.heartbeat(this.instanceId)
+
     // Les baux d'abord : un tour lent ne doit pas les laisser expirer.
     await this.renewHeld()
 
@@ -157,13 +237,7 @@ export class ListeningService {
       }
     }
 
-    // Un bail à notre nom sans écoute : instance redémarrée avec le même nom, ou écoute coupée
-    // par la garde. On reprend l'écoute plutôt que de laisser la chaîne sans personne 10 s.
-    for (const channel of live) {
-      if (owners.get(channel.id) === this.instanceId && !this.held.has(channel.id)) {
-        this.begin(channel)
-      }
-    }
+    await this.adoptOwned(live, owners)
 
     const plan = planTick({ instances, live, owners, self: this.instanceId })
 
@@ -173,18 +247,7 @@ export class ListeningService {
       await this.drop(channelId, true)
     }
 
-    let acquired = 0
-
-    for (const channel of plan.candidates) {
-      if (acquired >= plan.quota) {
-        break
-      }
-
-      if (await this.store.acquire(channel.id, this.instanceId)) {
-        acquired += 1
-        this.begin(channel)
-      }
-    }
+    await this.acquireFree(plan.candidates, plan.quota)
   }
 
   /** Arrête l'écoute d'une chaîne, et rend son bail si `release`. */
@@ -211,7 +274,8 @@ export class ListeningService {
     const now = this.clock()
 
     for (const [channelId, { renewedAt }] of this.held.entries()) {
-      if (now - renewedAt > this.fenceMs) {
+      // Une autre garde ou un tour a pu retirer la chaîne pendant un await.
+      if (this.held.has(channelId) && now - renewedAt > this.fenceMs) {
         this.logger.error(
           `Bail de ${channelId} non renouvelé depuis ${now - renewedAt} ms : arrêt de l'écoute`,
         )
@@ -220,10 +284,22 @@ export class ListeningService {
     }
   }
 
+  /** Rend toutes les chaînes et sort de la liste des instances (voir `coordinate`). */
+  private async leavePool(): Promise<void> {
+    for (const channelId of this.held.keys()) {
+      this.logger.warn(`Écoute en échec : chaîne ${channelId} rendue`)
+      await this.drop(channelId, true)
+    }
+
+    await this.store.leave(this.instanceId)
+  }
+
   private async renewHeld(): Promise<void> {
     for (const [channelId, state] of this.held.entries()) {
+      const leaseAt = this.clock()
+
       if (await this.store.renew(channelId, this.instanceId)) {
-        state.renewedAt = this.clock()
+        state.renewedAt = leaseAt
       } else {
         this.logger.warn(`Bail de ${channelId} perdu : arrêt de l'écoute`)
         await this.drop(channelId, false)
