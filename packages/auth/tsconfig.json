@@ -1,0 +1,10 @@
+{
+  "extends": "@hypeclip/tsconfig/base.json",
+  "compilerOptions": {
+    "types": ["node"],
+    // Les guards et décorateurs NestJS : l'injection lit les types des constructeurs.
+    "experimentalDecorators": true,
+    "emitDecoratorMetadata": true
+  },
+  "include": ["src"]
+}
