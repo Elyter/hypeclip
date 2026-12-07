@@ -45,6 +45,42 @@ describe('UsersService.findById', () => {
   })
 })
 
+const serviceWithUpsert = () => {
+  const upsert = vi.fn(() => Promise.resolve(row))
+  const service = new UsersService({ user: { upsert } } as unknown as PrismaService)
+
+  return { service, upsert }
+}
+
+describe('UsersService.upsertFromTwitch', () => {
+  const identity = { displayName: 'Some_Streamer', id: '1234', login: 'some_streamer' }
+
+  it('crée le compte sans rôle explicite : viewer par défaut du schéma', async () => {
+    const { service, upsert } = serviceWithUpsert()
+
+    await service.upsertFromTwitch(identity)
+
+    expect(upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: { displayName: 'Some_Streamer', login: 'some_streamer', twitchId: '1234' },
+        where: { twitchId: '1234' },
+      }),
+    )
+  })
+
+  it('met à jour login et displayName, garde le rôle', async () => {
+    const { service, upsert } = serviceWithUpsert()
+
+    await expect(
+      service.upsertFromTwitch({ ...identity, displayName: 'Renamed', login: 'renamed' }),
+    ).resolves.toMatchObject({ role: 'streamer' })
+
+    expect(upsert).toHaveBeenCalledWith(
+      expect.objectContaining({ update: { displayName: 'Renamed', login: 'renamed' } }),
+    )
+  })
+})
+
 describe('toUser', () => {
   it('ne transmet pas les champs internes à la table', () => {
     expect(toUser(row)).not.toHaveProperty('updatedAt')
