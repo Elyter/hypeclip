@@ -4,13 +4,13 @@
   "version": "0.0.0",
   "packageManager": "pnpm@12.26.0",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.12"
   },
   "scripts": {
     "build": "pnpm -r --if-present build",
     "dev": "pnpm -r --parallel --if-present dev",
-    "format": "prettier --write apps packages \"*.{json,yaml,mjs}\"",
-    "format:check": "prettier --check apps packages \"*.{json,yaml,mjs}\"",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
     "lint": "pnpm -r --if-present lint",
     "typecheck": "pnpm -r --if-present typecheck"
   },

@@ -3,4 +3,3 @@ dist
 build
 coverage
 pnpm-lock.yaml
-docs/*.pdf
