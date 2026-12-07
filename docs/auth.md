@@ -1,6 +1,6 @@
 # Authentification : `user-service` et `@hypeclip/auth`
 
-`user-service` gère les comptes et émet les JWT ; la gateway les vérifie avec la clé publique, grâce aux guards de `@hypeclip/auth`. La connexion avec Twitch (US1) et le changement de rôle (US2) s'appuient sur ce socle.
+`user-service` gère les comptes, la connexion avec Twitch (US1) et les sessions, et émet les JWT ; la gateway les vérifie avec la clé publique, grâce aux guards de `@hypeclip/auth`. Le changement de rôle (US2) s'appuiera sur ce socle.
 
 ## `user-service`
 
@@ -11,22 +11,26 @@ Une application NestJS hybride :
 
 Les réplicas s'abonnent dans le même groupe de file NATS (`user-service`) : chaque requête est traitée par un seul d'entre eux. En démo, `docker-compose.demo.yml` en lance deux. À l'arrêt (`SIGTERM`), un réplica se désabonne, termine les requêtes en cours puis ferme ses connexions.
 
-| Variable            | Exemple                                                                         |
-| ------------------- | ------------------------------------------------------------------------------- |
-| `DATABASE_URL`      | `postgresql://identity_svc:identity-dev@postgres:5432/hypeclip?schema=identity` |
-| `JWT_PRIVATE_KEY`   | clé privée RS256, générée par `pnpm jwt:keys`                                   |
-| `NATS_URL`          | `nats://nats:4222` (par défaut `nats://127.0.0.1:4222`)                         |
-| `USER_SERVICE_PORT` | `3010`                                                                          |
+| Variable               | Exemple                                                                         |
+| ---------------------- | ------------------------------------------------------------------------------- |
+| `DATABASE_URL`         | `postgresql://identity_svc:identity-dev@postgres:5432/hypeclip?schema=identity` |
+| `JWT_PRIVATE_KEY`      | clé privée RS256, générée par `pnpm jwt:keys`                                   |
+| `NATS_URL`             | `nats://nats:4222` (par défaut `nats://127.0.0.1:4222`)                         |
+| `USER_SERVICE_PORT`    | `3010`                                                                          |
+| `TWITCH_CLIENT_ID`     | identifiant de l'app Twitch                                                     |
+| `TWITCH_CLIENT_SECRET` | secret de l'app Twitch : aucun autre service ne le reçoit                       |
+| `TWITCH_REDIRECT_URI`  | `http://localhost:3000/auth/twitch/callback` (le callback de la gateway)        |
 
-Le service refuse de démarrer si `DATABASE_URL` ou la clé privée manque, ou si la clé n'est pas une clé privée RSA d'au moins 2048 bits.
+Le service refuse de démarrer si `DATABASE_URL`, la clé privée ou l'une des variables Twitch manque, si la clé n'est pas une clé privée RSA d'au moins 2048 bits, ou si `TWITCH_REDIRECT_URI` n'est pas une URL http(s).
 
 ## Schéma `identity`
 
 Le schéma Postgres `identity` appartient à `user-service` : il s'y connecte avec le rôle `identity_svc`, et aucun autre rôle n'y a accès (`permission denied for schema identity`). L'ORM est Prisma 7 ([ADR 0001](adr/0001-orm.md)).
 
-| Table   | Contenu                                                                                                       |
-| ------- | ------------------------------------------------------------------------------------------------------------- |
-| `users` | Un compte : `id` (UUID v7), `twitch_id` (unique), `login`, `display_name`, `role`, `created_at`, `updated_at` |
+| Table            | Contenu                                                                                                                                                                                         |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `users`          | Un compte : `id` (UUID v7), `twitch_id` (unique), `login`, `display_name`, `role`, `created_at`, `updated_at`                                                                                   |
+| `refresh_tokens` | Un refresh token : `id`, `user_id`, `family_id`, `token_hash` (SHA-256, unique), `expires_at`, `used_at`, `revoked_at`, `replaced_by_id`, `created_at` (voir [Refresh tokens](#refresh-tokens)) |
 
 Le rôle est l'enum Postgres `identity.role` : `admin`, `streamer` ou `viewer` (par défaut, à la création du compte). Un utilisateur a un seul rôle.
 
@@ -52,15 +56,15 @@ pnpm exec prisma migrate dev --name <nom>
 
 Les access tokens sont signés en **RS256** par `user-service`, seul détenteur de la clé privée. La gateway ne reçoit que la clé publique : elle peut vérifier un token, pas en fabriquer.
 
-| Champ  | Valeur                                             |
-| ------ | -------------------------------------------------- |
-| `alg`  | `RS256`, le seul accepté à la vérification         |
-| `kid`  | empreinte RFC 7638 de la clé publique              |
-| `sub`  | identifiant du compte (UUID)                       |
-| `role` | `admin`, `streamer` ou `viewer`                    |
-| `iss`  | `hypeclip-user-service`                            |
-| `aud`  | `hypeclip`                                         |
-| `exp`  | 15 minutes après l'émission (renouvellement : US1) |
+| Champ  | Valeur                                                                         |
+| ------ | ------------------------------------------------------------------------------ |
+| `alg`  | `RS256`, le seul accepté à la vérification                                     |
+| `kid`  | empreinte RFC 7638 de la clé publique                                          |
+| `sub`  | identifiant du compte (UUID)                                                   |
+| `role` | `admin`, `streamer` ou `viewer`                                                |
+| `iss`  | `hypeclip-user-service`                                                        |
+| `aud`  | `hypeclip`                                                                     |
+| `exp`  | 15 minutes après l'émission, renouvelé par le [refresh token](#refresh-tokens) |
 
 La vérification choisit la clé publique d'après le `kid` du token, puis refuse un token sans `kid` ou d'une clé inconnue, expiré, mal signé, d'un autre émetteur ou d'une autre audience, non signé (`alg: none`), signé en HS256 avec la clé publique comme secret, ou dont les claims ne respectent pas le schéma.
 
@@ -86,6 +90,57 @@ Le `kid` permet de changer de clé sans déconnecter personne, car la gateway pe
 3. Après 15 minutes (durée de vie d'un access token), retirer l'ancienne clé publique de la gateway.
 
 En local, `pnpm jwt:keys --force` remplace simplement la paire.
+
+## Connexion avec Twitch
+
+Le flux OAuth « authorization code » de Twitch, sans scope : Hypeclip lit seulement l'identifiant, le login et le nom affiché du compte.
+
+```
+front                gateway                         user-service                 Twitch
+  │ clic bouton          │                                 │                           │
+  │──GET /auth/twitch───▶│ state aléatoire → cookie        │                           │
+  │◀──302 id.twitch.tv───│                                 │                           │
+  │──────────────── autorisation sur Twitch ─────────────────────────────────────────▶│
+  │◀──────────────── 302 /auth/twitch/callback?code&state ────────────────────────────│
+  │──GET callback───────▶│ state == cookie ?               │                           │
+  │                      │──NATS auth.login { code }──────▶│──POST oauth2/token───────▶│
+  │                      │                                 │──GET helix/users─────────▶│
+  │                      │                                 │ crée ou met à jour le compte
+  │                      │◀─{ session }────────────────────│                           │
+  │◀──302 FRONT_URL──────│ Set-Cookie refresh (httpOnly)   │                           │
+  │──POST /auth/refresh─▶│──NATS auth.refresh─────────────▶│ rotation                  │
+  │◀─{ accessToken, … }──│ Set-Cookie nouveau refresh      │                           │
+```
+
+- **Le secret Twitch ne quitte pas `user-service`.** La gateway ne fait que relayer le `code` ; c'est `user-service` qui l'échange, puis lit le compte auprès de Twitch. Il ne croit donc que Twitch, jamais la gateway, sur l'identité de l'utilisateur.
+- **Le compte** est créé à la première connexion avec le rôle `viewer`. Aux connexions suivantes, `login` et `display_name` sont mis à jour (ils changent sur Twitch) ; le rôle n'est jamais touché.
+- **Le token Twitch** de l'utilisateur est révoqué aussitôt : Hypeclip n'agit pas en son nom sur Twitch.
+- **Aucun token dans une URL** : après le callback, le front obtient son access token par `POST /auth/refresh`.
+- Chaque appel à Twitch a 4 s pour répondre ; la gateway laisse 10 s à `auth.login`. Un code refusé par Twitch (expiré, déjà utilisé) donne `session: null` ; une panne de Twitch, une erreur RPC (502, 503 ou 504 côté gateway).
+
+L'app Twitch est celle du projet ([console Twitch](https://dev.twitch.tv/console/apps)) : y déclarer `TWITCH_REDIRECT_URI` telle quelle dans « OAuth Redirect URLs ».
+
+## Refresh tokens
+
+Un refresh token est opaque : 32 octets aléatoires en base64url (43 caractères). Il voyage dans un cookie `httpOnly` posé par la gateway et dure **30 jours**, renouvelés à chaque rotation. En base, seule son empreinte SHA-256 est stockée.
+
+- **Usage unique.** Chaque renouvellement marque le token utilisé (`used_at`) et en émet un nouveau, relié par `replaced_by_id`.
+- **Famille.** Les tokens issus d'une même connexion partagent un `family_id`. La déconnexion révoque toute la famille : le token présenté et tous ceux qui en descendent. Les autres connexions du compte (un autre appareil) ne sont pas touchées.
+- **Délai de grâce de 30 s.** Un token remplacé il y a moins de 30 s, dont le remplaçant n'a pas encore servi, reçoit un nouveau token au lieu d'être refusé. C'est le cas d'un F5 pendant un renouvellement (le navigateur abandonne la réponse et garde l'ancien cookie), de deux onglets, ou d'une gateway qui abandonne avant la réponse. Le token écarté (celui que le navigateur n'a pas gardé) est révoqué à la rotation suivante.
+- **Réutilisation.** Un token déjà utilisé qui revient hors de ce délai est probablement volé : toute la famille est révoquée, le voleur comme l'utilisateur doivent se reconnecter. Un avertissement est journalisé, avec l'identifiant du compte et de la famille (jamais le token).
+- **Rôle actuel.** Chaque renouvellement relit le compte : l'access token suivant porte le rôle en base.
+
+Deux renouvellements simultanés du même token sont sérialisés par Postgres : la rotation réclame le token par une mise à jour conditionnelle (`used_at IS NULL AND revoked_at IS NULL`). Le second attend le premier, ne trouve plus rien à réclamer, relit le token et tombe dans le délai de grâce.
+
+Limites connues :
+
+- Une réponse de renouvellement perdue, suivie d'un nouvel essai plus de 30 s après, compte comme une réutilisation : l'utilisateur doit se reconnecter.
+- Pendant les 30 s de grâce, un voleur qui présenterait le token tout juste remplacé obtiendrait une session (le prix du délai de grâce, comme chez Auth0 ou Okta).
+- Les lignes expirées ne sont pas supprimées ; un nettoyage par `job-runner` viendra si la table grossit.
+
+### Même site pour le front et la gateway
+
+Le cookie est `SameSite=Lax`, sans jeton CSRF en plus : un `POST` venu d'un autre site part sans cookie. Le front et la gateway doivent donc être sur le **même site** (même domaine enregistrable) : `localhost` en local, `hypeclip.example` et `api.hypeclip.example` en ligne. Sur deux sites différents, il faudrait un reverse proxy qui les serve sous une même origine.
 
 ## `@hypeclip/auth`
 
@@ -141,11 +196,14 @@ export class UsersController {
 
 Requêtes traitées par `user-service`, avec leurs schémas dans `@hypeclip/contracts` (`requestContracts`). Une requête hors contrat reçoit une erreur `{ code: 'INVALID_REQUEST', subject, issues }`.
 
-| Sujet      | Requête      | Réponse                                      |
-| ---------- | ------------ | -------------------------------------------- |
-| `user.get` | `{ userId }` | `{ user }`, `null` si le compte n'existe pas |
+| Sujet          | Requête            | Réponse                                                                     |
+| -------------- | ------------------ | --------------------------------------------------------------------------- |
+| `user.get`     | `{ userId }`       | `{ user }`, `null` si le compte n'existe pas                                |
+| `auth.login`   | `{ code }`         | `{ session }`, `null` si Twitch refuse le code                              |
+| `auth.refresh` | `{ refreshToken }` | `{ session }`, `null` si le token est inconnu, expiré, révoqué ou réutilisé |
+| `auth.logout`  | `{ refreshToken }` | `{ revoked }`, `false` si la session était déjà révoquée ou inconnue        |
 
-US1 et US2 ajouteront les leurs (connexion, renouvellement, changement de rôle). Côté gateway :
+Une `session` contient `accessToken`, `accessTokenExpiresAt`, `refreshToken`, `refreshTokenExpiresAt` et `user`. La gateway en tire le corps de `POST /auth/refresh` avec `authAccessSchema` : la même session, sans le refresh token. US2 ajoutera le changement de rôle. Côté gateway :
 
 ```ts
 const { user } = await firstValueFrom(client.send(requestSubjects.userGet, { userId }))
@@ -159,6 +217,7 @@ pnpm jwt:keys                                 # une fois
 cd apps/user-service
 export DATABASE_URL="postgresql://identity_svc:identity-dev@localhost:5432/hypeclip?schema=identity"
 export JWT_PRIVATE_KEY="$(grep '^JWT_PRIVATE_KEY=' ../../.env | cut -d= -f2-)"
+export TWITCH_CLIENT_ID=... TWITCH_CLIENT_SECRET=... TWITCH_REDIRECT_URI=http://localhost:3000/auth/twitch/callback
 pnpm exec prisma migrate deploy
 pnpm dev
 ```

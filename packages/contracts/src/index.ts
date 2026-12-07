@@ -1,3 +1,23 @@
+export type {
+  AuthAccess,
+  AuthLoginRequest,
+  AuthLogoutRequest,
+  AuthLogoutResponse,
+  AuthRefreshRequest,
+  AuthSession,
+  AuthSessionResponse,
+} from './auth.js'
+export {
+  authAccessSchema,
+  authCodeSchema,
+  authLoginRequestSchema,
+  authLogoutRequestSchema,
+  authLogoutResponseSchema,
+  authRefreshRequestSchema,
+  authSessionResponseSchema,
+  authSessionSchema,
+  refreshTokenSchema,
+} from './auth.js'
 export type { ChannelLiveChanged } from './channel.js'
 export { channelLiveChangedSchema } from './channel.js'
 export type { ChatMessageReceived } from './chat.js'
