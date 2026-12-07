@@ -28,7 +28,11 @@ const samples: {
   [S in RequestSubject]: { request: RequestPayload<S>; response: ResponsePayload<S> }
 } = {
   'clip.list': {
-    request: { channelId: '1234', cursor: 'MjAyNi0xMi0wN1QwOTozMDowMC4wMDBa', limit: 20 },
+    request: {
+      channelLogin: 'some_streamer',
+      cursor: 'MjAyNi0xMi0wN1QwOTozMDowMC4wMDBa',
+      limit: 20,
+    },
     response: { clips: [CLIP], nextCursor: 'MjAyNi0xMi0wN1QwOTozMDowMC4wMDBa' },
   },
 }
@@ -85,8 +89,8 @@ describe('clip.list', () => {
     expect(() => parseRequest('clip.list', { limit })).toThrow()
   })
 
-  it('refuse un identifiant de chaîne non numérique', () => {
-    expect(() => parseRequest('clip.list', { channelId: 'some_streamer', limit: 20 })).toThrow()
+  it('refuse un login de chaîne avec des majuscules', () => {
+    expect(() => parseRequest('clip.list', { channelLogin: 'Some_Streamer', limit: 20 })).toThrow()
   })
 
   it.each([['a/b'], ['a b'], ['a'.repeat(201)]])('refuse le curseur %s', (cursor) => {
