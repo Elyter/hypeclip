@@ -7,6 +7,7 @@ import {
   authRefreshRequestSchema,
   authSessionResponseSchema,
 } from './auth.js'
+import { clipListRequestSchema, clipListResponseSchema } from './clip.js'
 import { userGetRequestSchema, userGetResponseSchema } from './user.js'
 
 /**
@@ -18,6 +19,7 @@ export const requestSubjects = {
   authLogin: 'auth.login',
   authLogout: 'auth.logout',
   authRefresh: 'auth.refresh',
+  clipList: 'clip.list',
   userGet: 'user.get',
 } as const
 
@@ -35,6 +37,7 @@ export const requestContracts = {
     request: authRefreshRequestSchema,
     response: authSessionResponseSchema,
   },
+  [requestSubjects.clipList]: { request: clipListRequestSchema, response: clipListResponseSchema },
   [requestSubjects.userGet]: { request: userGetRequestSchema, response: userGetResponseSchema },
 } as const
 
