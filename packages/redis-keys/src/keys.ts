@@ -27,6 +27,8 @@ export const redisKeys = {
   channels: {
     /** Ensemble des identifiants de chaînes actuellement en live. */
     live: () => 'channels:live',
+    /** Login de chaque chaîne en live (hash identifiant -> login) : l'écoute du chat en a besoin. */
+    liveLogins: () => 'channels:live:logins',
   },
   clip: {
     /** Verrou posé pendant la création du clip d'un moment, pour qu'un job rejoué n'en crée pas deux. */

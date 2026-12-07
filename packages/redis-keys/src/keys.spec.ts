@@ -6,6 +6,7 @@ describe('redisKeys', () => {
   it('construit les clés par domaine', () => {
     expect(redisKeys.auth.revokedToken('3f2a-9c')).toBe('auth:revoked:3f2a-9c')
     expect(redisKeys.channels.live()).toBe('channels:live')
+    expect(redisKeys.channels.liveLogins()).toBe('channels:live:logins')
     expect(redisKeys.cache.watchedChannels()).toBe('cache:channels:watched')
     expect(redisKeys.clip.creationLock('m_1')).toBe('clip:lock:m_1')
     expect(redisKeys.detection.cooldown('1234')).toBe('detection:cooldown:1234')

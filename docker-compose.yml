@@ -181,6 +181,10 @@ services:
       DATABASE_URL: postgresql://ingestion_svc:${INGESTION_DB_PASSWORD}@postgres:5432/${POSTGRES_DB:-hypeclip}
       NATS_URL: *nats-url
       REDIS_URL: *redis-url
+      # Vides : aucune source, rien n'est écouté. Voir docs/ingestion.md et docs/replay.md.
+      CHAT_SOURCE: ${CHAT_SOURCE:-}
+      REPLAY_SCENARIO: ${REPLAY_SCENARIO:-}
+      REPLAY_SPEED: ${REPLAY_SPEED:-}
     healthcheck:
       test: [CMD, wget, -qO-, http://127.0.0.1:3020/health]
       interval: 10s
