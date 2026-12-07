@@ -9,6 +9,7 @@ Convention : `domaine:ressource[:identifiant]`, en minuscules. Les queues BullMQ
 | `auth.revokedToken(jti)`               | `auth:revoked:<jti>`                     | string                 | durée restante du jeton | `user-service`                   | Jeton révoqué à la déconnexion.                                                                                    |
 | `cache.watchedChannels()`              | `cache:channels:watched`                 | string (JSON)          | 60 s                    | `job-runner`                     | Copie des chaînes surveillées. Une chaîne retirée n'est plus écoutée au bout de 60 s au plus.                      |
 | `channels.live()`                      | `channels:live`                          | set                    | aucun                   | `job-runner`                     | Identifiants des chaînes en live, mis à jour toutes les 60 s.                                                      |
+| `channels.liveLogins()`                | `channels:live:logins`                   | hash                   | aucun                   | `job-runner`                     | Login de chaque chaîne en live (identifiant -> login), écrit avec `channels:live` : l'écoute du chat en a besoin.  |
 | `clip.creationLock(momentId)`          | `clip:lock:<momentId>`                   | string                 | 90 s                    | `clip-service`                   | Verrou de création : un job rejoué ne crée pas de second clip.                                                     |
 | `detection.bucket(channelId, seconde)` | `detection:bucket:<channelId>:<seconde>` | string (compteur)      | 120 s                   | `detection-service`              | Messages reçus par une chaîne pendant une seconde.                                                                 |
 | `detection.baseline(channelId)`        | `detection:baseline:<channelId>`         | string (JSON)          | aucun                   | `detection-service`              | Messages par seconde en temps normal, nombre de mesures et départ : base de comparaison d'un pic (`detection.md`). |
@@ -18,7 +19,9 @@ Convention : `domaine:ressource[:identifiant]`, en minuscules. Les queues BullMQ
 | `ingestion.instance(instanceId)`       | `ingestion:instance:<instanceId>`        | string                 | 10 s                    | `ingestion-service`              | Signal de vie d'une instance.                                                                                      |
 | `ingestion.instances()`                | `ingestion:instances`                    | set                    | aucun                   | `ingestion-service`              | Instances d'ingestion connues, pour répartir les chaînes équitablement.                                            |
 
-Les durées sont dans `redisTtlSeconds`. Le bail (10 s) reste sous les 15 s de reprise exigées par US5 : une instance arrêtée perd ses chaînes au bout de 10 s, les autres les reprennent au tour suivant.
+Les durées sont dans `redisTtlSeconds`. Le bail (10 s) reste sous les 15 s de reprise exigées par US5 : une instance arrêtée perd ses chaînes au bout de 10 s, les autres les reprennent au tour suivant (toutes les 3 s), donc en 13 s au plus. Le détail de la coordination est dans `ingestion.md`.
+
+`channels:live` et `channels:live:logins` doivent être écrits ensemble par le job-runner (US4), le hash avant le set : une chaîne du set sans login est ignorée par l'ingestion tant que son login manque.
 
 ## Ajouter une clé
 
