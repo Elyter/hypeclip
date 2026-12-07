@@ -1,9 +1,31 @@
-import { Controller, Get } from '@nestjs/common'
+import { Controller, Get, ServiceUnavailableException } from '@nestjs/common'
+
+import { ChatConsumerService } from './detection/chat-consumer.service'
+import { NatsService } from './nats/nats.service'
 
 @Controller('health')
 export class HealthController {
+  constructor(
+    private readonly consumer: ChatConsumerService,
+    private readonly nats: NatsService,
+  ) {}
+
+  /**
+   * 503 si la détection n'écoute plus (NATS fermé, boucle d'écoute arrêtée). L'état ne revient pas
+   * à ok : il faut relancer le service (healthcheck + politique de redémarrage de l'orchestrateur).
+   */
   @Get()
   check() {
+    const failure = this.nats.failure() ?? this.consumer.failure()
+
+    if (failure) {
+      throw new ServiceUnavailableException({
+        error: failure.message,
+        service: 'detection-service',
+        status: 'error',
+      })
+    }
+
     return { service: 'detection-service', status: 'ok' }
   }
 }
