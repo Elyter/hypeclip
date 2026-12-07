@@ -36,6 +36,7 @@ describe('loadDetectionConfig', () => {
     ['fenêtre plus longue que les compteurs', { DETECTION_WINDOW_SECONDS: '61', REDIS_URL }],
     ['fenêtre non entière', { DETECTION_WINDOW_SECONDS: '2.5', REDIS_URL }],
     ['plancher négatif', { DETECTION_MIN_RATE: '-1', REDIS_URL }],
+    ['plancher nul (publierait des moments à 0 msg/s)', { DETECTION_MIN_RATE: '0', REDIS_URL }],
   ])('refuse : %s', (_name, env) => {
     expect(() => loadDetectionConfig(env)).toThrow(/Configuration de la détection invalide/)
   })

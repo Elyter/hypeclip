@@ -1,22 +1,42 @@
 import { redisKeys, redisTtlSeconds } from '@hypeclip/redis-keys'
 import { Redis } from 'ioredis'
+import { z } from 'zod'
 
 import type { DetectionStore } from './detection-store'
+import type { BaselineState } from './detector'
 
 // Atomique : deux instances qui détectent le même pic en même temps ne créent qu'un moment.
-// La clé garde la date (ms) du moment qui l'a posée. Tant que le message est à moins de 90 s de
-// cette date, on refuse, même si le TTL réel n'a pas expiré ou a expiré trop tôt (replay accéléré).
-// Un message plus ancien que la date posée (replay relancé) est refusé aussi.
+// La clé garde la date (ms) du moment qui l'a posée : un pic à moins de 90 s de cette date, avant
+// ou après, est refusé. C'est la date qui décide, pas le TTL : un replay accéléré fait avancer le
+// temps du chat plus vite que l'horloge, la clé peut donc exister encore alors que 90 s de chat
+// se sont écoulées. Le TTL ne sert qu'à effacer la clé.
 const COOLDOWN_SCRIPT = `
 local current = redis.call('GET', KEYS[1])
-if current and (tonumber(ARGV[1]) - tonumber(current)) < tonumber(ARGV[2]) then
+if current and math.abs(tonumber(ARGV[1]) - tonumber(current)) < tonumber(ARGV[2]) then
   return 0
 end
 redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[3])
 return 1
 `
 
+// Écrit seulement si la valeur n'a pas changé depuis la lecture (ARGV[1] vide = clé absente).
+const COMPARE_AND_SET_SCRIPT = `
+local current = redis.call('GET', KEYS[1])
+if (current or '') ~= ARGV[1] then
+  return 0
+end
+redis.call('SET', KEYS[1], ARGV[2])
+return 1
+`
+
+const MAX_BASELINE_ATTEMPTS = 20
 const COOLDOWN_MS = redisTtlSeconds.detectionCooldown * 1000
+
+const baselineSchema = z.object({
+  rate: z.number().nonnegative(),
+  samples: z.number().int().nonnegative(),
+  since: z.number().int().nonnegative(),
+})
 
 export class RedisDetectionStore implements DetectionStore {
   constructor(private readonly redis: Redis) {}
@@ -50,12 +70,6 @@ export class RedisDetectionStore implements DetectionStore {
     return values.map((value) => Number(value ?? 0))
   }
 
-  async getBaseline(channelId: string): Promise<null | number> {
-    const value = await this.redis.get(redisKeys.detection.baseline(channelId))
-
-    return value === null ? null : Number(value)
-  }
-
   async incrementBucket(channelId: string, second: number): Promise<number> {
     const key = redisKeys.detection.bucket(channelId, second)
     const results = await this.redis
@@ -72,7 +86,43 @@ export class RedisDetectionStore implements DetectionStore {
     return count
   }
 
-  async setBaseline(channelId: string, value: number): Promise<void> {
-    await this.redis.set(redisKeys.detection.baseline(channelId), String(value))
+  async updateBaseline<T extends { state: BaselineState }>(
+    channelId: string,
+    compute: (current: BaselineState | null) => T,
+  ): Promise<T> {
+    const key = redisKeys.detection.baseline(channelId)
+
+    for (let attempt = 0; attempt < MAX_BASELINE_ATTEMPTS; attempt += 1) {
+      const raw = await this.redis.get(key)
+      const result = compute(parseBaseline(raw))
+      const written = await this.redis.eval(
+        COMPARE_AND_SET_SCRIPT,
+        1,
+        key,
+        raw ?? '',
+        JSON.stringify(result.state),
+      )
+
+      if (written === 1) {
+        return result
+      }
+    }
+
+    throw new Error(`Base de ${channelId} modifiée en continu : ${MAX_BASELINE_ATTEMPTS} essais`)
+  }
+}
+
+/** Un état illisible (ancienne version, clé écrite à la main) vaut une chaîne inconnue. */
+function parseBaseline(raw: null | string): BaselineState | null {
+  if (raw === null) {
+    return null
+  }
+
+  try {
+    const parsed = baselineSchema.safeParse(JSON.parse(raw))
+
+    return parsed.success ? parsed.data : null
+  } catch {
+    return null
   }
 }

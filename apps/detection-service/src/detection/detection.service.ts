@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto'
 
 import { DETECTION_CONFIG, type DetectionConfig } from '../config/detection-config'
 import { DETECTION_STORE, type DetectionStore } from './detection-store'
-import { isSpike, nextBaseline, windowRate } from './detector'
+import { measure, windowRate } from './detector'
 
 /**
  * Repère les pics de chat. Le temps est celui des messages (`sentAt`), pas l'horloge de la
@@ -41,25 +41,18 @@ export class DetectionService {
       second - 1,
     )
     const rate = windowRate(counts, settings.windowSeconds)
-    const baseline = await this.store.getBaseline(message.channelId)
-
-    // Première mesure de la chaîne : elle sert de point de départ, sans pouvoir être un pic.
-    if (baseline === null) {
-      await this.store.setBaseline(message.channelId, rate)
-
-      return undefined
-    }
-
-    const hot = isSpike(rate, baseline, settings)
-
-    await this.store.setBaseline(message.channelId, nextBaseline(baseline, rate, hot, settings))
+    // Lecture, mesure et écriture d'un bloc : deux instances ne s'écrasent pas.
+    const { hot, previous } = await this.store.updateBaseline(message.channelId, (current) => ({
+      ...measure(current, rate, second, settings),
+      previous: current,
+    }))
 
     if (!hot || !(await this.store.acquireCooldown(message.channelId, sentMs))) {
       return undefined
     }
 
     return {
-      baselineRate: baseline,
+      baselineRate: previous?.rate ?? 0,
       channelId: message.channelId,
       channelLogin: message.channelLogin,
       detectedAt: message.sentAt,

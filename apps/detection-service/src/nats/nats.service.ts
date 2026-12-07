@@ -1,7 +1,7 @@
 import type { EventPayload, EventSubject } from '@hypeclip/contracts'
 
 import { encodeEvent } from '@hypeclip/contracts'
-import { connect, type Msg, type NatsConnection } from '@nats-io/transport-node'
+import { connect, type NatsConnection, type Subscription } from '@nats-io/transport-node'
 import { Inject, Injectable, Logger, type OnApplicationShutdown } from '@nestjs/common'
 
 import { DETECTION_CONFIG, type DetectionConfig } from '../config/detection-config'
@@ -81,9 +81,10 @@ export class NatsService implements OnApplicationShutdown {
   /**
    * Messages d'un sujet, dans l'ordre d'arrivée. Avec `queue`, un message n'est livré qu'à une
    * seule instance du groupe : plusieurs instances de la détection ne comptent pas deux fois.
-   * L'itération se termine quand la connexion est vidée à l'arrêt.
+   * Pour arrêter proprement : `drain()` sur l'abonnement, qui livre les messages déjà reçus puis
+   * termine l'itération, avant de vider la connexion.
    */
-  subscribe(subject: EventSubject, queue: string): AsyncIterable<Msg> {
+  subscribe(subject: EventSubject, queue: string): Subscription {
     return this.requireConnection().subscribe(subject, { queue })
   }
 

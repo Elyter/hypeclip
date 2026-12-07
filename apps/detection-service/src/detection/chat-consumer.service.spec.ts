@@ -2,6 +2,7 @@ import { encodeEvent } from '@hypeclip/contracts'
 import { describe, expect, it, vi } from 'vitest'
 
 import type { NatsService } from '../nats/nats.service'
+import type { RedisService } from '../redis/redis.service'
 import type { DetectionService } from './detection.service'
 
 import { ChatConsumerService } from './chat-consumer.service'
@@ -24,14 +25,38 @@ const moment = {
   peakRate: 40,
 }
 
-/** Un NatsService factice qui livre `payloads` puis termine l'itération. */
+const redis = { connect: () => Promise.resolve() } as unknown as RedisService
+
+/**
+ * Un NatsService factice qui livre `payloads` puis termine l'itération. Comme le vrai, il refuse
+ * de publier une fois la connexion vidée (`draining`), et `drain()` sur l'abonnement termine
+ * l'itération après les messages déjà reçus.
+ */
 function setup(payloads: Uint8Array[], handle: DetectionService['handle']) {
   const published: [string, unknown][] = []
+  const events: string[] = []
+  const state = { draining: false }
   const nats = {
     connect: vi.fn(() => Promise.resolve()),
-    onApplicationShutdown: vi.fn(() => Promise.resolve()),
-    publish: (subject: string, payload: unknown) => published.push([subject, payload]),
+    onApplicationShutdown: vi.fn(() => {
+      events.push('connexion vidée')
+      state.draining = true
+
+      return Promise.resolve()
+    }),
+    publish: (subject: string, payload: unknown) => {
+      if (state.draining) {
+        throw new Error('connexion en cours de drain')
+      }
+
+      published.push([subject, payload])
+    },
     subscribe: () => ({
+      drain: () => {
+        events.push('abonnement vidé')
+
+        return Promise.resolve()
+      },
       [Symbol.asyncIterator]: () => {
         let index = 0
 
@@ -46,9 +71,9 @@ function setup(payloads: Uint8Array[], handle: DetectionService['handle']) {
       },
     }),
   } as unknown as NatsService
-  const consumer = new ChatConsumerService({ handle } as DetectionService, nats)
+  const consumer = new ChatConsumerService({ handle } as DetectionService, nats, redis)
 
-  return { consumer, published }
+  return { consumer, events, published }
 }
 
 describe('ChatConsumerService', () => {
@@ -124,6 +149,7 @@ describe('ChatConsumerService', () => {
     const consumer = new ChatConsumerService(
       { handle: vi.fn() } as unknown as DetectionService,
       nats,
+      redis,
     )
 
     await consumer.onApplicationBootstrap()
@@ -132,11 +158,37 @@ describe('ChatConsumerService', () => {
     expect(consumer.failure()?.message).toBe('abonnement perdu')
   })
 
+  it("vide l'abonnement avant la connexion, et publie les messages déjà reçus", async () => {
+    const { consumer, events, published } = setup(
+      [encodeEvent('chat.message.received', message)],
+      () => Promise.resolve(moment),
+    )
+
+    await consumer.onApplicationBootstrap()
+    await consumer.beforeApplicationShutdown()
+
+    expect(events).toEqual(['abonnement vidé', 'connexion vidée'])
+    expect(published).toEqual([['moment.detected', moment]])
+    expect(consumer.failure()).toBeUndefined()
+  })
+
+  it('échoue au démarrage quand Redis est injoignable, sans écouter NATS', async () => {
+    const subscribe = vi.fn()
+    const nats = { connect: vi.fn(), subscribe } as unknown as NatsService
+    const failingRedis = {
+      connect: () => Promise.reject(new Error('NOAUTH')),
+    } as unknown as RedisService
+    const consumer = new ChatConsumerService({} as DetectionService, nats, failingRedis)
+
+    await expect(consumer.onApplicationBootstrap()).rejects.toThrow('NOAUTH')
+    expect(subscribe).not.toHaveBeenCalled()
+  })
+
   it('échoue au démarrage quand NATS est injoignable', async () => {
     const nats = {
       connect: () => Promise.reject(new Error('NATS absent')),
     } as unknown as NatsService
-    const consumer = new ChatConsumerService({} as DetectionService, nats)
+    const consumer = new ChatConsumerService({} as DetectionService, nats, redis)
 
     await expect(consumer.onApplicationBootstrap()).rejects.toThrow('NATS absent')
   })

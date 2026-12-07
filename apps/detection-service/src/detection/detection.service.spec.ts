@@ -36,7 +36,7 @@ describe('DetectionService sur les scénarios de replay (US6)', () => {
 
     expect(moments).toHaveLength(1)
     expect(moments[0]).toMatchObject({ channelId: '900000002', channelLogin: 'replay_spike' })
-    expect(moments[0]?.peakRate).toBeGreaterThan(moments[0]?.baselineRate ?? Infinity * 3)
+    expect(moments[0]?.peakRate).toBeGreaterThanOrEqual((moments[0]?.baselineRate ?? Infinity) * 3)
   })
 
   it('situe le moment pendant le pic (entre 5 min et 5 min 20)', async () => {
@@ -120,13 +120,57 @@ describe('DetectionService : doublons', () => {
     ).toEqual(['111', '222'])
   })
 
-  it('ne détecte rien tant que la base de la chaîne est inconnue', async () => {
-    // Le tout premier message ne peut pas être un pic : il n'y a rien à comparer.
+  it('un chat chargé et régulier qui démarre à froid ne déclenche rien', async () => {
+    // 10 msg/s depuis le premier message, pendant 5 min : c'est la normale de cette chaîne.
+    const messages = burst({
+      channelId: CHANNEL,
+      count: 3000,
+      durationMs: 300_000,
+      startMs: REPLAY_START_MS,
+    })
+
+    expect(await detect(messages)).toHaveLength(0)
+  })
+
+  it('un chat chargé redémarre à froid sans moment quand Redis perd ses clés', async () => {
+    const store = new InMemoryDetectionStore()
+    const service = new DetectionService(config, store)
+    const messages = burst({
+      channelId: CHANNEL,
+      count: 3000,
+      durationMs: 300_000,
+      startMs: REPLAY_START_MS,
+    })
+    const moments: MomentDetected[] = []
+
+    for (const [index, message] of messages.entries()) {
+      if (index === 1500) {
+        store.forget(CHANNEL)
+      }
+
+      const moment = await service.handle(message)
+
+      if (moment) {
+        moments.push(moment)
+      }
+    }
+
+    expect(moments).toHaveLength(0)
+  })
+
+  it('un pic pendant la chauffe de la chaîne est ignoré', async () => {
     expect(
       await detect(
-        burst({ channelId: CHANNEL, count: 500, durationMs: 1000, startMs: REPLAY_START_MS }),
+        burst({ channelId: CHANNEL, count: 500, durationMs: 10_000, startMs: REPLAY_START_MS }),
       ),
     ).toHaveLength(0)
+  })
+
+  it('un silence puis un message ne publie pas de moment à 0 msg/s', async () => {
+    const t = REPLAY_START_MS
+    const messages = [...steadyChat(CHANNEL, 60, t), ...steadyChat(CHANNEL, 1, t + 120_000)]
+
+    expect(await detect(messages)).toHaveLength(0)
   })
 })
 
