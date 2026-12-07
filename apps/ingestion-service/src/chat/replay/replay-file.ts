@@ -1,4 +1,4 @@
-import { chatMessageReceivedSchema } from '@hypeclip/contracts'
+import { channelLoginSchema, chatMessageReceivedSchema } from '@hypeclip/contracts'
 import { readdir, readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { z } from 'zod'
@@ -11,6 +11,7 @@ export const DEFAULT_REPLAY_DIR = path.join(__dirname, '..', '..', '..', 'replay
 
 const headerSchema = z.object({
   channelId: z.string().regex(/^\d{1,20}$/),
+  channelLogin: channelLoginSchema,
   description: z.string().min(1),
 })
 
@@ -26,6 +27,7 @@ export type ReplayMessage = z.infer<typeof messageLineSchema>
 
 export interface ReplayScenario {
   channelId: string
+  channelLogin: string
   description: string
   messages: ReplayMessage[]
 }
@@ -64,7 +66,7 @@ export async function loadReplay(name: string, dir = DEFAULT_REPLAY_DIR): Promis
 }
 
 /**
- * Lit un fichier .jsonl : une ligne d'en-tête { channelId, description }, puis un message par
+ * Lit un fichier .jsonl : une ligne d'en-tête { channelId, channelLogin, description }, puis un message par
  * ligne { offsetMs, authorId, text } trié par offsetMs (millisecondes depuis le début).
  */
 export function parseReplay(content: string): ReplayScenario {

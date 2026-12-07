@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 
 import { listReplays, loadReplay, parseReplay } from './replay-file'
 
-const HEADER = '{"channelId":"900000009","description":"test"}'
+const HEADER = '{"channelId":"900000009","channelLogin":"replay_test","description":"test"}'
 const line = (offsetMs: number, text = 'salut') =>
   JSON.stringify({ authorId: 'u1', offsetMs, text })
 
@@ -38,8 +38,13 @@ describe('parseReplay', () => {
   })
 
   it.each([
-    ['un en-tête sans channelId', '{"description":"test"}', /Ligne 1/],
-    ['un channelId non numérique', '{"channelId":"abc","description":"test"}', /Ligne 1/],
+    ['un en-tête sans channelId', '{"channelLogin":"a","description":"test"}', /Ligne 1/],
+    ['un en-tête sans channelLogin', '{"channelId":"1","description":"test"}', /Ligne 1/],
+    [
+      'un channelId non numérique',
+      '{"channelId":"abc","channelLogin":"a","description":"test"}',
+      /Ligne 1/,
+    ],
     ["un en-tête qui n'est pas du JSON", 'pas du json', /Ligne 1 : JSON invalide/],
   ])('refuse %s', (_label, header, message) => {
     expect(() => parseReplay(header)).toThrow(message)

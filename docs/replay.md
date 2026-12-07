@@ -36,7 +36,7 @@ Ces fichiers sont générés par `pnpm --filter @hypeclip/ingestion-service repl
 Un fichier `.jsonl`, une ligne par objet. La première ligne est l'en-tête, les suivantes sont les messages, triés par `offsetMs` :
 
 ```jsonl
-{"channelId":"900000002","description":"Pic franc à 5 min : ..."}
+{"channelId":"900000002","channelLogin":"replay_spike","description":"Pic franc à 5 min : ..."}
 {"authorId":"u022","offsetMs":499,"text":"cette map est trop dure"}
 {"authorId":"u053","offsetMs":537,"text":"GG"}
 ```
@@ -53,7 +53,7 @@ Chaque message est publié sur `chat.message.received` avec :
 
 - `messageId` : `<scénario>-<heure de départ>-<numéro>`, unique même si on rejoue le même scénario.
 - `sentAt` : **le temps enregistré**, pas l'horloge réelle. À vitesse x20, dix minutes de chat portent des dates sur dix minutes alors que le replay dure trente secondes. La détection doit donc compter les messages par seconde d'après `sentAt` : elle voit alors le même débit qu'à vitesse réelle, et un chat calme accéléré ne ressemble pas à un pic.
-- `channelId` : celui du scénario.
+- `channelId` et `channelLogin` : ceux de l'en-tête du scénario (`replay_calm`, `replay_spike`...). Le login accompagne chaque message parce que `moment.detected` l'exige et que la détection n'a pas d'autre moyen de le connaître.
 
 À vitesse accélérée, `sentAt` avance plus vite que l'horloge de la machine : les TTL Redis des compteurs ne doivent pas être calculés par rapport à l'heure réelle d'arrivée.
 
