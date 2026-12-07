@@ -25,15 +25,9 @@ async function findClipItems() {
 function renderAt(path: string, fetchMock: FetchMock) {
   vi.stubGlobal('fetch', fetchMock)
 
-  const queryClient = createQueryClient()
-
-  queryClient.setDefaultOptions({
-    queries: { ...queryClient.getDefaultOptions().queries, retry: false },
-  })
-
   const router = createMemoryRouter(routes, { initialEntries: [path] })
 
-  render(<App queryClient={queryClient} router={router} />)
+  render(<App queryClient={createQueryClient({ retry: false })} router={router} />)
 
   return router
 }
