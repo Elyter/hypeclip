@@ -55,13 +55,14 @@ Les access tokens sont signés en **RS256** par `user-service`, seul détenteur 
 | Champ  | Valeur                                             |
 | ------ | -------------------------------------------------- |
 | `alg`  | `RS256`, le seul accepté à la vérification         |
+| `kid`  | empreinte RFC 7638 de la clé publique              |
 | `sub`  | identifiant du compte (UUID)                       |
 | `role` | `admin`, `streamer` ou `viewer`                    |
 | `iss`  | `hypeclip-user-service`                            |
 | `aud`  | `hypeclip`                                         |
 | `exp`  | 15 minutes après l'émission (renouvellement : US1) |
 
-La vérification refuse un token expiré, signé par une autre clé, d'un autre émetteur ou d'une autre audience, non signé (`alg: none`), signé en HS256 avec la clé publique comme secret, ou dont les claims ne respectent pas le schéma.
+La vérification choisit la clé publique d'après le `kid` du token, puis refuse un token sans `kid` ou d'une clé inconnue, expiré, mal signé, d'un autre émetteur ou d'une autre audience, non signé (`alg: none`), signé en HS256 avec la clé publique comme secret, ou dont les claims ne respectent pas le schéma.
 
 ### Clés
 
@@ -72,23 +73,35 @@ pnpm jwt:keys           # crée JWT_PRIVATE_KEY et JWT_PUBLIC_KEY dans .env
 pnpm jwt:keys --force   # les remplace : tous les tokens émis deviennent invalides
 ```
 
-`pnpm stack:dev` et `pnpm stack:demo` les créent s'il en manque. `docker-compose.yml` ne transmet `JWT_PRIVATE_KEY` qu'à `user-service` et `JWT_PUBLIC_KEY` qu'à la gateway.
+`pnpm stack:dev` et `pnpm stack:demo` les créent s'il en manque. `docker-compose.yml` ne transmet `JWT_PRIVATE_KEY` qu'à `user-service` et `JWT_PUBLIC_KEY` qu'à la gateway. Le script passe `.env` en lecture seule pour son propriétaire (0600).
 
 Les variables acceptent aussi le PEM lui-même, avec ses retours à la ligne ou des `\n` (pratique pour un gestionnaire de secrets en déploiement). En déploiement, générer une paire propre à l'environnement, jamais celle du poste de développement.
+
+### Rotation
+
+Le `kid` permet de changer de clé sans déconnecter personne, car la gateway peut accepter plusieurs clés publiques (`JWT_PUBLIC_KEY=<nouvelle>,<ancienne>`) :
+
+1. Gateway : ajouter la nouvelle clé publique devant l'ancienne, puis redémarrer.
+2. `user-service` : remplacer `JWT_PRIVATE_KEY` par la nouvelle clé privée, puis redémarrer. Les nouveaux tokens portent le nouveau `kid`.
+3. Après 15 minutes (durée de vie d'un access token), retirer l'ancienne clé publique de la gateway.
+
+En local, `pnpm jwt:keys --force` remplace simplement la paire.
 
 ## `@hypeclip/auth`
 
 Le package partagé entre `user-service` (signature) et la gateway (vérification) :
 
-| Export                                              | Rôle                                                                                            |
-| --------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `AuthModule.forRoot({ publicKey })`                 | Fournit les deux guards, configurés avec la clé publique                                        |
-| `JwtAuthGuard`                                      | Vérifie `Authorization: Bearer <jwt>`, place les claims dans `request.user`, sinon 401          |
-| `RolesGuard` et `@Roles(...)`                       | Compare le rôle du token aux rôles de la route, sinon 403. Sans `@Roles()`, tout connecté passe |
-| `@Public()`                                         | Route sans token, quand `JwtAuthGuard` est appliqué globalement                                 |
-| `@CurrentUser()`                                    | Injecte les claims du token (`{ sub, role }`) dans un paramètre de handler                      |
-| `readPemFromEnv`, `loadPublicKey`, `loadPrivateKey` | Lisent et valident une clé RSA d'au moins 2048 bits                                             |
-| `signAccessToken`, `verifyAccessToken`              | Signature et vérification bas niveau                                                            |
+| Export                                 | Rôle                                                                                                 |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `AuthModule.forRoot({ publicKeys })`   | Fournit les deux guards, configurés avec les clés publiques                                          |
+| `JwtAuthGuard`                         | Vérifie `Authorization: Bearer <jwt>` (casse libre), place les claims dans `request.user`, sinon 401 |
+| `RolesGuard` et `@Roles(...)`          | Compare le rôle du token aux rôles de la route, sinon 403. Sans `@Roles()`, tout connecté passe      |
+| `@Public()`                            | Route sans token, quand `JwtAuthGuard` est appliqué globalement                                      |
+| `@CurrentUser()`                       | Injecte les claims du token (`{ sub, role }`) dans un paramètre de handler                           |
+| `readPemFromEnv`, `readPemsFromEnv`    | Lisent une clé, ou une liste séparée par des virgules, dans une variable d'environnement             |
+| `loadPublicKey`, `loadPrivateKey`      | Valident une clé RSA d'au moins 2048 bits                                                            |
+| `keyId`                                | Empreinte RFC 7638 d'une clé, le `kid` des tokens                                                    |
+| `signAccessToken`, `verifyAccessToken` | Signature et vérification bas niveau                                                                 |
 
 Dans la gateway :
 
@@ -97,13 +110,15 @@ import {
   AuthModule,
   JwtAuthGuard,
   loadPublicKey,
-  readPemFromEnv,
+  readPemsFromEnv,
   Roles,
   RolesGuard,
 } from '@hypeclip/auth'
 
 @Module({
-  imports: [AuthModule.forRoot({ publicKey: loadPublicKey(readPemFromEnv('JWT_PUBLIC_KEY')) })],
+  imports: [
+    AuthModule.forRoot({ publicKeys: readPemsFromEnv('JWT_PUBLIC_KEY').map(loadPublicKey) }),
+  ],
 })
 export class AppModule {}
 
@@ -117,6 +132,8 @@ export class UsersController {
 ```
 
 `loadPublicKey` refuse une clé privée : elle ne peut pas atterrir dans la configuration de la gateway par erreur.
+
+**Les guards sont réservés à HTTP.** Dans un autre contexte (WebSocket, microservice), ils refusent la requête sans lire de token, sauf sur une route `@Public()`, et `@CurrentUser()` vaut `undefined`. L'authentification du temps réel (token lu au handshake) reste à écrire avec la gateway WebSocket.
 
 **À trancher avec US2** : le rôle est lu dans le token. Un changement de rôle ne s'appliquerait donc qu'au token suivant (15 minutes au plus), alors que US2 demande qu'il s'applique dès la requête suivante. Pistes : relire le rôle auprès de `user-service` pour les routes sensibles, ou révoquer les tokens du compte au changement de rôle.
 
