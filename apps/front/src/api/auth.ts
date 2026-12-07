@@ -6,6 +6,12 @@ import { apiBaseUrl, ApiError } from './client'
 export const REFRESH_MARGIN_MS = 60_000
 
 /**
+ * Durée maximale d'un renouvellement : il tient le verrou entre onglets, et une requête bloquée doit
+ * finir en erreur pour être réessayée.
+ */
+export const REFRESH_TIMEOUT_MS = 10_000
+
+/**
  * Verrou partagé entre les onglets : deux onglets ne renouvellent jamais en même temps. Ils partagent
  * le cookie : le second, servi après le premier, envoie déjà le nouveau refresh token.
  */
@@ -19,13 +25,20 @@ export function loginUrl(): string {
 /** Révoque la session côté gateway. Ne lève jamais : le front repasse en visiteur quoi qu'il arrive. */
 export async function logoutRequest(): Promise<void> {
   try {
-    await fetch(`${apiBaseUrl()}/auth/logout`, { credentials: 'include', method: 'POST' })
+    await fetch(`${apiBaseUrl()}/auth/logout`, {
+      credentials: 'include',
+      method: 'POST',
+      signal: AbortSignal.timeout(REFRESH_TIMEOUT_MS),
+    })
   } catch {
     // Gateway injoignable : la session expirera d'elle-même.
   }
 }
 
-/** `POST /auth/refresh` avec le cookie de session. `null` si la gateway répond 401 (pas de session). */
+/**
+ * `POST /auth/refresh` avec le cookie de session. `null` si la gateway répond 401 (pas de session) ;
+ * une panne (réseau, délai dépassé, 429, 5xx) lève une erreur : la session existe peut-être encore.
+ */
 export function refreshAccess(): Promise<AuthAccess | null> {
   const locks = globalThis.navigator?.locks as LockManager | undefined
 
@@ -37,6 +50,7 @@ async function requestRefresh(): Promise<AuthAccess | null> {
     credentials: 'include',
     headers: { Accept: 'application/json' },
     method: 'POST',
+    signal: AbortSignal.timeout(REFRESH_TIMEOUT_MS),
   })
 
   if (response.status === 401) {

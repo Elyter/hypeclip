@@ -28,21 +28,27 @@ const access = (token: string, ttlMs = 15 * 60_000): AuthAccess => ({
 type FetchMock = Mock<typeof fetch>
 
 /**
- * Fausse gateway : `/auth/refresh` répond une session par access token donné, dans l'ordre (401
- * quand il n'y en a plus), valable 15 min à partir de la réponse ; `/auth/logout` 204 ; le reste
- * comme la fausse gateway du fil.
+ * Fausse gateway : `/auth/refresh` consomme les réponses données, dans l'ordre (401 quand il n'y en
+ * a plus) : un access token donne une session valable 15 min à partir de la réponse, un nombre ce
+ * statut, une Error une panne réseau. `/auth/logout` 204 ; le reste comme la fausse gateway du fil.
  */
-function gateway(...tokens: string[]): FetchMock {
+function gateway(...replies: (Error | number | string)[]): FetchMock {
   const clips = createFakeFetch([])
 
   return vi.fn<typeof fetch>((input, init) => {
     const url = new URL(input instanceof Request ? input.url : input)
 
     if (url.pathname === '/auth/refresh') {
-      const token = tokens.shift()
+      const reply = replies.shift() ?? 401
+
+      if (reply instanceof Error) {
+        return Promise.reject(reply)
+      }
 
       return Promise.resolve(
-        token ? Response.json(access(token)) : new Response(null, { status: 401 }),
+        typeof reply === 'number'
+          ? new Response(null, { status: reply })
+          : Response.json(access(reply)),
       )
     }
 
@@ -156,5 +162,55 @@ describe('retour de Twitch', () => {
 
     expect(alert.textContent).toBe(message)
     expect(router.state.location.search).toBe('')
+  })
+})
+
+describe('pannes passagères du renouvellement', () => {
+  it('une gateway indisponible ne déconnecte pas : la session est redemandée peu après', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const fetchMock = gateway('access-1', 503, 'access-2')
+
+    renderAt('/', fetchMock)
+    await screen.findByText('Some_Streamer')
+    await act(() => vi.advanceTimersByTimeAsync(14 * 60_000 + 1000))
+
+    expect(refreshCalls(fetchMock)).toHaveLength(2)
+    expect(screen.getByText('Some_Streamer')).toBeDefined()
+
+    await act(() => vi.advanceTimersByTimeAsync(2000))
+    expect(refreshCalls(fetchMock)).toHaveLength(3)
+    expect(getAccessToken()).toBe('access-2')
+  })
+
+  it('au chargement, une panne réseau affiche la connexion puis retrouve la session', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    renderAt('/', gateway(new TypeError('Failed to fetch'), 'access-1'))
+
+    expect(await screen.findByRole('link', { name: 'Se connecter avec Twitch' })).toBeDefined()
+
+    await act(() => vi.advanceTimersByTimeAsync(2000))
+    expect(await screen.findByText('Some_Streamer')).toBeDefined()
+  })
+
+  it('reprend tout de suite quand le navigateur retrouve le réseau', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    renderAt('/', gateway(new TypeError('Failed to fetch'), 'access-1'))
+    await screen.findByRole('link', { name: 'Se connecter avec Twitch' })
+
+    act(() => {
+      globalThis.dispatchEvent(new Event('online'))
+    })
+
+    expect(await screen.findByText('Some_Streamer')).toBeDefined()
+  })
+
+  it('borne la durée du renouvellement, pour ne pas bloquer les autres onglets', async () => {
+    const fetchMock = gateway('access-1')
+
+    renderAt('/', fetchMock)
+    await screen.findByText('Some_Streamer')
+
+    const [, init] = refreshCalls(fetchMock)[0] ?? []
+    expect(init?.signal).toBeInstanceOf(AbortSignal)
   })
 })
