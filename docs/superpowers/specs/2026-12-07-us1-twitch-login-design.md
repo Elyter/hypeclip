@@ -151,7 +151,7 @@ Index sur `family_id` et `user_id`. Une empreinte SHA-256 simple suffit (pas de 
 
 Un token est **actif** s'il n'est ni utilisé (`used_at`), ni révoqué (`revoked_at`), ni expiré. **Délai de grâce : 30 s** (choix d'Eliott).
 
-**`auth.refresh`** (dans une transaction, la ligne du token verrouillée par `SELECT … FOR UPDATE` : deux renouvellements simultanés du même token passent l'un après l'autre) :
+**`auth.refresh`** (la rotation réclame le token par une mise à jour conditionnelle `used_at IS NULL AND revoked_at IS NULL`, dans une transaction : deux renouvellements simultanés du même token passent l'un après l'autre, le second relit le token et tombe dans le délai de grâce) :
 
 1. Token inconnu, expiré ou révoqué → `{ session: null }`.
 2. **Token actif** → rotation : `used_at = now()`, nouveau token dans la même famille, `replaced_by_id` pointé dessus. Les autres tokens encore actifs de la famille (voir le point 3) sont révoqués : après une rotation normale, une famille n'a qu'un token actif. Relire l'utilisateur (son rôle actuel, ce qui servira US2), signer un access token, répondre la session.

@@ -115,6 +115,11 @@ services:
       REDIS_URL: *redis-url
       # Clé publique RS256 : vérifie les JWT émis par user-service (docs/auth.md).
       JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY:-}
+      # Connexion avec Twitch (US1) : la gateway redirige vers Twitch et reçoit le callback. Elle n'a
+      # que l'identifiant public de l'app, jamais le secret (docs/auth.md).
+      TWITCH_CLIENT_ID: ${TWITCH_CLIENT_ID:-}
+      TWITCH_REDIRECT_URI: ${TWITCH_REDIRECT_URI:-}
+      FRONT_URL: ${FRONT_URL:-http://localhost:5173}
     ports:
       - 127.0.0.1:${GATEWAY_PORT:-3000}:3000
     healthcheck:
@@ -148,6 +153,11 @@ services:
       REDIS_URL: *redis-url
       # Clé privée RS256 : signe les JWT. Aucun autre service ne la reçoit (docs/auth.md).
       JWT_PRIVATE_KEY: ${JWT_PRIVATE_KEY:-}
+      # Connexion avec Twitch (US1) : user-service échange le code OAuth. Le secret de l'app n'entre
+      # dans aucun autre service (docs/auth.md).
+      TWITCH_CLIENT_ID: ${TWITCH_CLIENT_ID:-}
+      TWITCH_CLIENT_SECRET: ${TWITCH_CLIENT_SECRET:-}
+      TWITCH_REDIRECT_URI: ${TWITCH_REDIRECT_URI:-}
     depends_on:
       postgres:
         condition: service_healthy

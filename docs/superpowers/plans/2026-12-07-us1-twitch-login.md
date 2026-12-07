@@ -130,11 +130,19 @@ Endpoints : `POST https://id.twitch.tv/oauth2/token` (corps `URLSearchParams` : 
 // refresh-token.ts
 export const REFRESH_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000
 export const REFRESH_GRACE_MS = 30_000
-export function generateRefreshToken(): string            // randomBytes(32).toString('base64url'), 43 caractères
-export function hashRefreshToken(token: string): string   // sha256 hex
-export interface TokenState { expiresAt: Date; revokedAt: Date | null; usedAt: Date | null }
+export function generateRefreshToken(): string // randomBytes(32).toString('base64url'), 43 caractères
+export function hashRefreshToken(token: string): string // sha256 hex
+export interface TokenState {
+  expiresAt: Date
+  revokedAt: Date | null
+  usedAt: Date | null
+}
 export type RefreshDecision = 'grace' | 'invalid' | 'reuse' | 'rotate'
-export function decideRefresh(token: TokenState | null, successor: TokenState | null, now: Date): RefreshDecision
+export function decideRefresh(
+  token: TokenState | null,
+  successor: TokenState | null,
+  now: Date,
+): RefreshDecision
 ```
 
 Modèle Prisma `RefreshToken` (`@@map("refresh_tokens")`) : `id` UUID v7, `userId` (FK `User`, `onDelete: Cascade`), `familyId` UUID, `tokenHash` (`String @unique`, hex), `expiresAt`, `usedAt?`, `revokedAt?`, `replacedById?` (UUID, relation sur soi, `onDelete: SetNull`, `@unique`), `createdAt` ; colonnes en snake_case, `Timestamptz(3)` ; `@@index([familyId])`, `@@index([userId])`. `User` gagne `refreshTokens RefreshToken[]`.
@@ -301,15 +309,16 @@ Comportement : spec § Gateway, tableau des routes, au mot près (codes, cookies
 // auth/session.ts : l'access token en mémoire, partagé avec le client API
 export function getAccessToken(): string | undefined
 export function setAccessToken(token: string | undefined): void
-export function setUnauthorizedHandler(handler: (() => Promise<boolean>) | undefined): void  // renvoie true si le renouvellement a réussi
-export function refreshAccess(): Promise<AuthAccess | null>   // POST /auth/refresh, credentials: 'include', sous navigator.locks 'hypeclip-auth-refresh' (sans verrou si absent) ; 401 → null ; valide avec authAccessSchema
-export function logoutRequest(): Promise<void>                 // POST /auth/logout, credentials: 'include'
+export function setUnauthorizedHandler(handler: (() => Promise<boolean>) | undefined): void // renvoie true si le renouvellement a réussi
+export function refreshAccess(): Promise<AuthAccess | null> // POST /auth/refresh, credentials: 'include', sous navigator.locks 'hypeclip-auth-refresh' (sans verrou si absent) ; 401 → null ; valide avec authAccessSchema
+export function logoutRequest(): Promise<void> // POST /auth/logout, credentials: 'include'
 export const REFRESH_MARGIN_MS = 60_000
 
 // AuthProvider.tsx
-type AuthState = { status: 'loading' } | { status: 'anonymous' } | { status: 'authenticated'; user: User }
+type AuthState =
+  { status: 'loading' } | { status: 'anonymous' } | { status: 'authenticated'; user: User }
 export function AuthProvider({ children }): JSX.Element
-export function useAuth(): AuthState & { logout(): Promise<void>; loginUrl: string }   // loginUrl = `${apiBaseUrl()}/auth/twitch`
+export function useAuth(): AuthState & { logout(): Promise<void>; loginUrl: string } // loginUrl = `${apiBaseUrl()}/auth/twitch`
 ```
 
 `client.ts` : `getJson` ajoute `Authorization: Bearer` si un token est présent ; sur 401 avec token, appelle le handler et rejoue une fois. `AuthProvider` : au montage `refreshAccess()` ; programme le suivant à `accessTokenExpiresAt - REFRESH_MARGIN_MS` ; échec → `anonymous` ; lit et retire `?login=error|cancelled` (message court en français : « La connexion avec Twitch a échoué. » / « Connexion annulée. »). `AuthButton` : `loading` → bouton désactivé ; `anonymous` → lien « Se connecter avec Twitch » vers `loginUrl` ; `authenticated` → nom affiché + bouton « Se déconnecter ». `fake-api` : `POST /auth/refresh` → 401, `POST /auth/logout` → 204.
