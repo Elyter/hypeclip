@@ -21,6 +21,8 @@ export interface GatewayConfig {
   jwtPublicKeys: KeyObject[]
   natsUrl: string
   port: number
+  /** Sert Swagger sur /docs et /docs-json. */
+  swagger: boolean
   /** Connexion avec Twitch (US1) : l'identifiant public de l'app, jamais son secret. */
   twitch: { clientId: string; redirectUri: string }
 }
@@ -44,6 +46,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
     jwtPublicKeys: readPemsFromEnv('JWT_PUBLIC_KEY', env).map((pem) => loadPublicKey(pem)),
     natsUrl: env.NATS_URL?.trim() || DEFAULT_NATS_URL,
     port,
+    swagger: readSwagger(env),
     twitch: {
       clientId: required(env, 'TWITCH_CLIENT_ID'),
       redirectUri: httpUrl('TWITCH_REDIRECT_URI', required(env, 'TWITCH_REDIRECT_URI')),
@@ -59,6 +62,25 @@ function httpUrl(name: string, value: string): string {
   }
 
   return value
+}
+
+/**
+ * GATEWAY_SWAGGER=true|false. Par défaut, Swagger est servi hors production et masqué en
+ * production (NODE_ENV=production, comme dans l'image Docker) : il décrit toute l'API, sans token
+ * ni limite de débit. Une autre valeur empêche la gateway de démarrer, plutôt que de deviner.
+ */
+function readSwagger(env: NodeJS.ProcessEnv): boolean {
+  const value = env.GATEWAY_SWAGGER?.trim().toLowerCase()
+
+  if (!value) {
+    return env.NODE_ENV !== 'production'
+  }
+
+  if (value !== 'true' && value !== 'false') {
+    throw new Error(`GATEWAY_SWAGGER doit valoir true ou false, pas « ${value} »`)
+  }
+
+  return value === 'true'
 }
 
 function required(env: NodeJS.ProcessEnv, name: string): string {

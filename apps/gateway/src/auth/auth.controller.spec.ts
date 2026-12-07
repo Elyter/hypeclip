@@ -67,11 +67,11 @@ async function startGateway(
     ],
   })
     .overrideProvider(NATS_CLIENT)
-    .useValue({ close: vi.fn(), send })
+    .useValue({ close: vi.fn(), send, status: of('connected') })
     .compile()
   const app = moduleRef.createNestApplication({ logger: false })
 
-  configureApp(app, { corsOrigins: [FRONT_URL] })
+  configureApp(app, { corsOrigins: [FRONT_URL], swagger: true })
   await app.listen(0, '127.0.0.1')
   const url = await app.getUrl()
 

@@ -29,7 +29,7 @@ Les tâches sont les issues GitHub du repo `Elyter/hypeclip`, avec leurs critèr
 
 Monorepo pnpm (`apps/*`, `packages/*`), Node >= 22.22.3, TypeScript strict. Services en NestJS, front en React + Vite. NATS entre les services, Redis pour l'état partagé et BullMQ, Postgres (un schéma par service).
 
-ORM : `docs/adr/0001-orm.md` propose Prisma 7, mais son statut est encore « proposé, à valider par William ». `user-service` l'utilise déjà (#35). Tant qu'elle n'est pas acceptée, ne brancher ni Prisma ni un autre ORM dans un autre service.
+ORM : Prisma 7, épinglé en 7.10.x (`docs/adr/0001-orm.md`, accepté). Chaque service avec un schéma l'utilise comme `user-service`.
 
 ```sh
 pnpm install
