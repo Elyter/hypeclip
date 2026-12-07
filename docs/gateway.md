@@ -8,13 +8,14 @@ front ──HTTP──▶ gateway ──NATS (requête/réponse)──▶ clip-s
 
 ## Configuration
 
-| Variable               | Défaut                  | Rôle                                                                                                                               |
-| ---------------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `GATEWAY_PORT`         | `3000`                  | Port HTTP                                                                                                                          |
-| `HOST`                 | `127.0.0.1`             | `0.0.0.0` dans un conteneur                                                                                                        |
-| `NATS_URL`             | `nats://127.0.0.1:4222` | Serveur NATS                                                                                                                       |
-| `JWT_PUBLIC_KEY`       | obligatoire             | Clé(s) publique(s) RS256 de `user-service`, PEM ou PEM en base64 (`pnpm jwt:keys`), séparées par des virgules pendant une rotation |
-| `GATEWAY_CORS_ORIGINS` | `http://localhost:5173` | Origines autorisées en CORS, séparées par des virgules                                                                             |
+| Variable               | Défaut                   | Rôle                                                                                                                               |
+| ---------------------- | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `GATEWAY_PORT`         | `3000`                   | Port HTTP                                                                                                                          |
+| `HOST`                 | `127.0.0.1`              | `0.0.0.0` dans un conteneur                                                                                                        |
+| `NATS_URL`             | `nats://127.0.0.1:4222`  | Serveur NATS                                                                                                                       |
+| `JWT_PUBLIC_KEY`       | obligatoire              | Clé(s) publique(s) RS256 de `user-service`, PEM ou PEM en base64 (`pnpm jwt:keys`), séparées par des virgules pendant une rotation |
+| `GATEWAY_CORS_ORIGINS` | `http://localhost:5173`  | Origines autorisées en CORS, séparées par des virgules                                                                             |
+| `GATEWAY_SWAGGER`      | voir [Swagger](#swagger) | `true` ou `false` : sert Swagger sur `/docs` et `/docs-json`                                                                       |
 
 Pendant une rotation de clés, `JWT_PUBLIC_KEY=<nouvelle>,<ancienne>` : un token est vérifié avec la clé que désigne son `kid`.
 
@@ -38,6 +39,8 @@ Chaque route HTTP correspond à une requête NATS dont le contrat est dans `@hyp
 | `channelLogin` | aucun  | Login Twitch de la chaîne, en minuscules ; absent, le fil global |
 | `cursor`       | aucun  | Le `nextCursor` de la page précédente ; absent, la 1re page      |
 
+Un paramètre vide (`?channelLogin=`, `?cursor=`) compte comme absent : un champ de formulaire laissé vide donne le fil global, pas un 400.
+
 La réponse est `{ clips, nextCursor }`, du plus récent au plus ancien. `nextCursor` vaut `null` sur la dernière page. Le curseur est opaque : le front le renvoie tel quel, seul `clip-service` sait le lire.
 
 Le fil est public : un visiteur voit les clips sans se connecter, comme sur Twitch. Le fil « Mes chaînes » (US10) demandera un token.
@@ -50,11 +53,18 @@ Le fil est public : un visiteur voit les clips sans se connecter, comme sur Twit
 | 401  | Token manquant ou invalide sur une route protégée                         |
 | 403  | Rôle insuffisant                                                          |
 | 429  | Limite de débit atteinte                                                  |
+| 500  | La gateway a construit une requête NATS hors contrat (bug de la gateway)  |
 | 502  | Le service a échoué, ou sa réponse ne respecte pas le contrat             |
-| 503  | Aucun service abonné au sujet (service arrêté), ou NATS injoignable       |
+| 503  | Aucun service abonné, NATS injoignable, ou connexion NATS perdue          |
 | 504  | Le service n'a pas répondu en 3 s (abonné mais bloqué ou surchargé)       |
 
-Les erreurs ont la forme habituelle de Nest : `{ statusCode, error, message }`, avec `issues` (le détail des champs) quand le service refuse la requête.
+Les erreurs ont la forme habituelle de Nest : `{ statusCode, error, message }`.
+
+- Paramètre invalide : `message` est la liste des champs refusés, par exemple `["limit: Too big: expected number to be <=50"]`.
+- Requête refusée par le service : `message: "Requête refusée"` et `issues`, une liste de `{ message, path }`. La gateway ne garde que ces deux clés de chaque erreur du service : aucun autre détail interne n'atteint le front.
+- 500 : la requête n'est pas envoyée ; le log de la gateway donne le sujet et les champs hors contrat.
+
+Le 503 est immédiat, sans attendre les 3 s : la gateway suit l'état de la connexion NATS (`ClientProxy.status`). Pendant une reconnexion, elle répond 503 sans envoyer ; une requête en attente quand la connexion se perd reçoit 503 aussitôt. Reste un cas en 504 : une connexion coupée sans que le client NATS le sache encore (réseau muet, pas de fermeture TCP), le temps que ses pings le détectent.
 
 ### Ajouter une route
 
@@ -84,16 +94,17 @@ Les guards de `@hypeclip/auth` ne lisent que la requête HTTP. Comme ils sont gl
 
 ## Swagger
 
-La documentation est servie sur http://localhost:3000/docs, et le document OpenAPI sur `/docs-json`. Les schémas des paramètres et des réponses viennent des schémas zod (`@Query({ schema })`, `@ApiOkResponse({ standardSchema })`) : ils suivent les contrats sans être réécrits à la main. Le bouton « Authorize » accepte un access token pour essayer les routes protégées.
+La documentation est servie sur http://localhost:3000/docs, et le document OpenAPI sur `/docs-json`, sans token ni limite de débit. `GATEWAY_SWAGGER` décide s'ils sont servis : par défaut oui hors production, non quand `NODE_ENV=production`. L'image Docker fixe `NODE_ENV=production` : avec `pnpm stack:dev` ou la démo, il faut `GATEWAY_SWAGGER=true` dans l'environnement de la gateway pour voir Swagger. Une autre valeur que `true` ou `false` empêche la gateway de démarrer. Les schémas des paramètres et des réponses viennent des schémas zod (`@Query({ schema })`, `@ApiOkResponse({ standardSchema })`) : ils suivent les contrats sans être réécrits à la main. Le bouton « Authorize » accepte un access token pour essayer les routes protégées.
 
 ## Limite de débit
 
-`@nestjs/throttler`, appliqué à toutes les routes sauf `/health` : **100 requêtes par minute, par adresse IP et par route**. Au-delà, la gateway répond 429 avec un en-tête `Retry-After`. Le compteur est par route : une page du front qui appelle plusieurs routes ne consomme pas un compteur commun.
+`@nestjs/throttler`, appliqué à toutes les routes sauf `/health` : **100 requêtes par minute, par adresse IP et par route**. Au-delà, la gateway répond 429 avec un en-tête `Retry-After`, exposé en CORS (`Access-Control-Expose-Headers`) pour que le front puisse le lire. Le compteur est par route : une page du front qui appelle plusieurs routes ne consomme pas un compteur commun.
 
 Limites connues :
 
 - **Compteurs en mémoire.** Ils sont propres à chaque réplica. La gateway n'en a qu'un aujourd'hui ; avec plusieurs réplicas, il faudra un stockage partagé dans Redis (une clé à ajouter dans `@hypeclip/redis-keys`).
 - **Adresse IP de la connexion.** `trust proxy` est désactivé : derrière un reverse proxy, toutes les requêtes auraient l'adresse du proxy. L'activer alors pour ce proxy seulement, sinon un client pourrait choisir son adresse avec `X-Forwarded-For`.
+- **Docker Compose.** La gateway y est publiée sur `127.0.0.1:3000` : les requêtes passent par docker-proxy et semblent toutes venir de l'IP du pont Docker. Tous les clients partagent donc un seul compteur de 100 requêtes par minute et par route. Sans gêne en local ; pour une démo à plusieurs, ou en production, placer un reverse proxy devant et activer `trust proxy` pour lui (point précédent).
 
 ## Développer et tester
 

@@ -18,6 +18,8 @@ export interface GatewayConfig {
   jwtPublicKeys: KeyObject[]
   natsUrl: string
   port: number
+  /** Sert Swagger sur /docs et /docs-json. */
+  swagger: boolean
 }
 
 /**
@@ -37,5 +39,25 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
     jwtPublicKeys: readPemsFromEnv('JWT_PUBLIC_KEY', env).map((pem) => loadPublicKey(pem)),
     natsUrl: env.NATS_URL?.trim() || DEFAULT_NATS_URL,
     port,
+    swagger: readSwagger(env),
   }
+}
+
+/**
+ * GATEWAY_SWAGGER=true|false. Par défaut, Swagger est servi hors production et masqué en
+ * production (NODE_ENV=production, comme dans l'image Docker) : il décrit toute l'API, sans token
+ * ni limite de débit. Une autre valeur empêche la gateway de démarrer, plutôt que de deviner.
+ */
+function readSwagger(env: NodeJS.ProcessEnv): boolean {
+  const value = env.GATEWAY_SWAGGER?.trim().toLowerCase()
+
+  if (!value) {
+    return env.NODE_ENV !== 'production'
+  }
+
+  if (value !== 'true' && value !== 'false') {
+    throw new Error(`GATEWAY_SWAGGER doit valoir true ou false, pas « ${value} »`)
+  }
+
+  return value === 'true'
 }
