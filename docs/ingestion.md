@@ -22,11 +22,11 @@ Un bail n'est jamais pris tant qu'il vit, et n'est prolongé que par son titulai
 
 ## Les trois critères d'US5
 
-| Critère                                  | Comment                                                                                                                                                                                                                                                                                                   |
-| ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Une seule instance par chaîne            | Le bail ci-dessus. L'écoute s'arrête dès que le bail est perdu, ou qu'il n'a pas pu être prolongé depuis 8 s (Redis injoignable) : mieux vaut ne plus écouter que d'écouter à deux.                                                                                                                       |
-| Reprise en 15 s au plus                  | Une instance arrêtée sans prévenir perd ses baux au bout de 10 s (TTL), les autres s'en aperçoivent à leur tour suivant (3 s) : **13 s au pire**. Mesuré avec 3 vrais processus et `kill -9` : 10 s. À l'arrêt propre (SIGTERM), les baux sont rendus et la reprise se fait en 3 s au plus (1 s mesurée). |
-| Répartition équitable, à une chaîne près | Voir ci-dessous.                                                                                                                                                                                                                                                                                          |
+| Critère                                  | Comment                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Une seule instance par chaîne            | Le bail ci-dessus. L'écoute s'arrête dès que le bail est perdu, ou qu'il n'a pas pu être prolongé depuis 8 s (Redis injoignable) : mieux vaut ne plus écouter que d'écouter à deux. La garde tourne sur **son propre minuteur** (contrôle toutes les 1 s, donc au plus 9 s après le dernier renouvellement) et le délai est compté depuis l'envoi de la requête de renouvellement ; une commande Redis sans réponse échoue au bout de 2 s (`commandTimeout`), ce qui évite aussi de bloquer l'arrêt du service. |
+| Reprise en 15 s au plus                  | Une instance arrêtée sans prévenir perd ses baux au bout de 10 s (TTL), les autres s'en aperçoivent à leur tour suivant (3 s) : **13 s au pire**. Mesuré avec 3 vrais processus et `kill -9` : 10 s. À l'arrêt propre (SIGTERM), les baux sont rendus et la reprise se fait en 3 s au plus (1 s mesurée).                                                                                                                                                                                                       |
+| Répartition équitable, à une chaîne près | Voir ci-dessous.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 
 ### Répartition
 
@@ -53,13 +53,18 @@ Les tests (`listening.service.spec.ts`) simulent des arrivées, des pannes et de
 
 - Connexion **anonyme** en lecture (`justinfan<nombre>`) à `wss://irc-ws.chat.twitch.tv`, sans token ni compte bot. La capacité `twitch.tv/tags` donne l'identifiant du message, de la chaîne (`room-id`) et de l'auteur, et l'heure d'envoi (`tmi-sent-ts`), qui devient `sentAt`.
 - Les `JOIN` sont espacés de 600 ms (limite de Twitch : 20 par 10 s). Rejoindre 100 chaînes prend donc une minute.
+- Une seule reconnexion est prévue à la fois : une chaîne ajoutée pendant l'attente est rejointe à la reconnexion, sans nouvelle tentative.
 - Une connexion coupée est rouverte (1 s, puis 2 s, 4 s... jusqu'à 30 s) et les chaînes rejointes de nouveau. Une connexion muette depuis 6 minutes est considérée comme morte (Twitch envoie un `PING` toutes les 5 minutes). Les messages envoyés pendant une coupure sont perdus.
 - Un message n'est publié que si son `room-id` est celui attendu pour ce login : un login qui change de titulaire ne mélange pas deux chaînes.
 - Un message `/me` est publié sans son enveloppe, et un texte de plus de 500 caractères est coupé (le contrat le refuse au-delà).
 
+## Quand l'écoute elle-même est en échec
+
+Si une écoute se déclare en échec (Twitch injoignable depuis plus de 60 s : DNS, pare-feu sortant, panne ; ou replay qui ne peut plus publier), l'instance **rend tous ses baux et sort de la liste des instances** : les autres ne la comptent plus dans le partage et prennent ses chaînes au tour suivant. Quand l'écoute va de nouveau bien, elle se réinscrit et reprend sa part. `/health` répond 503 pendant ce temps.
+
 ## Santé
 
-`/health` répond 503 si NATS est fermé, si Redis n'est pas prêt, si les baux n'ont pas pu être renouvelés depuis plus de 10 s, ou si une écoute a échoué (replay). Le service échoue au démarrage (code 1) si Redis ou NATS est injoignable.
+`/health` répond 503 si NATS est fermé, si Redis n'est pas prêt, si les baux n'ont pas pu être renouvelés depuis plus de 10 s, ou si une écoute est en échec (Twitch injoignable depuis 60 s, replay qui ne publie plus). Le service échoue au démarrage (code 1) si Redis ou NATS est injoignable.
 
 À l'arrêt (SIGTERM) : les écoutes sont arrêtées, les baux rendus, l'instance se retire de la liste, puis NATS et Redis sont fermés. Les autres instances reprennent les chaînes au tour suivant, sans attendre les 10 s du bail.
 
@@ -67,5 +72,5 @@ Les tests (`listening.service.spec.ts`) simulent des arrivées, des pannes et de
 
 - **Le job-runner (US4) n'existe pas encore** : rien n'écrit `channels:live` pour l'instant. Avec `CHAT_SOURCE=twitch` l'ingestion ne trouve aucune chaîne tant que ce n'est pas fait. Pour essayer à la main : `SADD channels:live <id>` et `HSET channels:live:logins <id> <login>`.
 - La lecture du chat Twitch n'a été vérifiée contre le vrai serveur que jusqu'à la connexion et au `JOIN` : l'analyse des messages suit le format documenté et est testée sur des lignes d'exemple.
-- Une instance bloquée plus de 2 s (pause du processus) peut écouter à deux le temps d'un tour. La garde de 8 s protège d'une panne de Redis, pas d'un processus gelé.
+- Un processus entièrement gelé (pause du processus, pas seulement une commande Redis lente) ne peut pas se garder lui-même : il peut écouter à deux jusqu'à son réveil. La garde protège d'une panne ou d'une lenteur de Redis.
 - Le replay recommence au début quand l'instance qui le jouait disparaît.
