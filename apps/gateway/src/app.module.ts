@@ -1,13 +1,12 @@
+import { AuthModule, JwtAuthGuard, RolesGuard } from '@hypeclip/auth'
 import { type DynamicModule, Module } from '@nestjs/common'
 import { APP_GUARD } from '@nestjs/core'
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler'
 
-import { AuthModule } from './auth/auth.module'
-import { JwtAuthGuard } from './auth/jwt-auth.guard'
-import { RolesGuard } from './auth/roles.guard'
 import { ClipsModule } from './clips/clips.module'
 import { type GatewayConfig } from './config'
 import { HealthController } from './health.controller'
+import { MeController } from './me.controller'
 import { NatsModule } from './nats/nats.module'
 
 /** Débit autorisé par adresse IP et par route, sur toutes les routes sauf /health. */
@@ -17,7 +16,7 @@ export const RATE_LIMIT = { limit: 100, ttl: 60_000 }
 export class AppModule {
   static forRoot(config: Pick<GatewayConfig, 'jwtPublicKeys' | 'natsUrl'>): DynamicModule {
     return {
-      controllers: [HealthController],
+      controllers: [HealthController, MeController],
       imports: [
         AuthModule.forRoot({ publicKeys: config.jwtPublicKeys }),
         NatsModule.forRoot({ natsUrl: config.natsUrl }),

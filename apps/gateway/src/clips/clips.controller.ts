@@ -1,3 +1,4 @@
+import { Public } from '@hypeclip/auth'
 import { clipListResponseSchema, requestSubjects, type ResponsePayload } from '@hypeclip/contracts'
 import { Controller, Get, Query } from '@nestjs/common'
 import {
@@ -10,7 +11,6 @@ import {
   ApiTooManyRequestsResponse,
 } from '@nestjs/swagger'
 
-import { Public } from '../auth/decorators'
 import { NatsRequester } from '../nats/nats-requester'
 import { type ListClipsQuery, listClipsQuerySchema } from './list-clips.query'
 

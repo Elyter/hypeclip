@@ -1,3 +1,4 @@
+import { Roles } from '@hypeclip/auth'
 import { type Clip, type ClipListResponse } from '@hypeclip/contracts'
 import { Controller, Get, type INestApplication, Module } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
@@ -5,7 +6,6 @@ import { of } from 'rxjs'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { AppModule, RATE_LIMIT } from './app.module'
-import { Roles } from './auth/decorators'
 import { configureApp } from './configure-app'
 import { NATS_CLIENT } from './nats/nats-requester'
 import { generateTestKeys, signTestToken, type TestKeys, VIEWER } from './testing/tokens'
@@ -40,12 +40,12 @@ beforeAll(() => {
 })
 
 /** La gateway entière sur un port libre, avec un faux client NATS. */
-async function startGateway(options: { withPublicKey?: boolean } = {}) {
+async function startGateway() {
   const send = vi.fn(() => of(PAGE))
   const moduleRef = await Test.createTestingModule({
     imports: [
       AppModule.forRoot({
-        jwtPublicKeys: options.withPublicKey === false ? [] : [keys.publicKey],
+        jwtPublicKeys: [keys.publicKey],
         natsUrl: 'nats://127.0.0.1:4222',
       }),
       AdminOnlyModule,
@@ -170,14 +170,6 @@ describe('gateway', () => {
 
       expect(await gateway.status('/test-admin', viewer)).toBe(403)
       expect(await gateway.status('/test-admin', admin)).toBe(200)
-    })
-
-    it('sans clé publique, refuse tout token mais sert les routes publiques', async () => {
-      const gateway = await startGateway({ withPublicKey: false })
-      app = gateway.app
-
-      expect(await gateway.status('/me', signTestToken(keys.privateKey))).toBe(401)
-      expect(await gateway.status('/clips')).toBe(200)
     })
   })
 

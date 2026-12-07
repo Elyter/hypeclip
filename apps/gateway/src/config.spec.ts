@@ -1,16 +1,19 @@
-import { describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 
 import { loadConfig } from './config'
-import { generateTestKeys } from './testing/tokens'
-
-const newPublicKeyBase64 = () => Buffer.from(generateTestKeys().publicKeyPem).toString('base64')
+import { generateTestKeys, type TestKeys } from './testing/tokens'
 
 describe('loadConfig', () => {
+  let keys: TestKeys
+
+  beforeAll(() => {
+    keys = generateTestKeys()
+  })
+
   it('a des valeurs par défaut pour le développement local', () => {
-    expect(loadConfig({})).toEqual({
+    expect(loadConfig({ JWT_PUBLIC_KEY: keys.publicKeyEnv })).toMatchObject({
       corsOrigins: ['http://localhost:5173'],
       host: '127.0.0.1',
-      jwtPublicKeys: [],
       natsUrl: 'nats://127.0.0.1:4222',
       port: 3000,
     })
@@ -21,6 +24,7 @@ describe('loadConfig', () => {
       GATEWAY_CORS_ORIGINS: 'https://hypeclip.example, http://localhost:4173',
       GATEWAY_PORT: '8080',
       HOST: '0.0.0.0',
+      JWT_PUBLIC_KEY: keys.publicKeyEnv,
       NATS_URL: 'nats://nats:4222',
     })
 
@@ -33,8 +37,7 @@ describe('loadConfig', () => {
   })
 
   it('lit la clé publique encodée en base64, comme la produit pnpm jwt:keys', () => {
-    const { publicKeyPem } = generateTestKeys()
-    const config = loadConfig({ JWT_PUBLIC_KEY: Buffer.from(publicKeyPem).toString('base64') })
+    const config = loadConfig({ JWT_PUBLIC_KEY: keys.publicKeyEnv })
 
     expect(config.jwtPublicKeys).toHaveLength(1)
     expect(config.jwtPublicKeys[0]?.asymmetricKeyType).toBe('rsa')
@@ -42,16 +45,21 @@ describe('loadConfig', () => {
 
   it('lit plusieurs clés séparées par des virgules, pendant une rotation', () => {
     const config = loadConfig({
-      JWT_PUBLIC_KEY: `${newPublicKeyBase64()}, ${newPublicKeyBase64()}`,
+      JWT_PUBLIC_KEY: `${generateTestKeys().publicKeyEnv},${keys.publicKeyEnv}`,
     })
 
     expect(config.jwtPublicKeys).toHaveLength(2)
   })
 
-  it('refuse de démarrer avec une clé privée à la place de la clé publique', () => {
-    const { privateKey } = generateTestKeys()
-    const pem = privateKey.export({ format: 'pem', type: 'pkcs8' }).toString()
+  it('refuse de démarrer sans clé publique', () => {
+    expect(() => loadConfig({})).toThrow('JWT_PUBLIC_KEY manquante')
+  })
 
-    expect(() => loadConfig({ JWT_PUBLIC_KEY: pem })).toThrow('Clé publique attendue')
+  it('refuse de démarrer avec une clé privée à la place de la clé publique', () => {
+    const pem = keys.privateKey.export({ format: 'pem', type: 'pkcs8' }).toString()
+
+    expect(() => loadConfig({ JWT_PUBLIC_KEY: Buffer.from(pem).toString('base64') })).toThrow(
+      'Clé publique attendue',
+    )
   })
 })

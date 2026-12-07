@@ -1,23 +1,20 @@
-import jwt from 'jsonwebtoken'
-// Outils de test : clés et tokens signés comme le fera user-service. Exclu du build.
+import { type AccessTokenClaims, signAccessToken } from '@hypeclip/auth'
+// Outils de test : une paire de clés générée à la volée et des tokens signés comme par user-service.
+// Exclu du build.
 import { generateKeyPairSync, type KeyObject } from 'node:crypto'
-
-import { type AccessTokenClaims, JWT_AUDIENCE, JWT_ISSUER, keyId } from '../auth/tokens'
 
 export interface TestKeys {
   privateKey: KeyObject
   publicKey: KeyObject
-  publicKeyPem: string
+  /** La clé publique telle que `pnpm jwt:keys` l'écrit dans JWT_PUBLIC_KEY : PEM en base64. */
+  publicKeyEnv: string
 }
 
 export function generateTestKeys(): TestKeys {
   const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
+  const pem = publicKey.export({ format: 'pem', type: 'spki' }).toString()
 
-  return {
-    privateKey,
-    publicKey,
-    publicKeyPem: publicKey.export({ format: 'pem', type: 'spki' }).toString(),
-  }
+  return { privateKey, publicKey, publicKeyEnv: Buffer.from(pem).toString('base64') }
 }
 
 export const VIEWER: AccessTokenClaims = {
@@ -25,21 +22,6 @@ export const VIEWER: AccessTokenClaims = {
   sub: '019af0c2-6b1e-7c3a-9d4e-0123456789ab',
 }
 
-/** Un access token signé comme par user-service (RS256, avec `kid`), modifiable pour fabriquer des tokens invalides. */
-export function signTestToken(
-  privateKey: KeyObject,
-  claims: Record<string, unknown> = VIEWER,
-  options: jwt.SignOptions = {},
-): string {
-  const { sub, ...payload } = claims
-
-  return jwt.sign(payload, privateKey, {
-    algorithm: 'RS256',
-    audience: JWT_AUDIENCE,
-    expiresIn: 15 * 60,
-    issuer: JWT_ISSUER,
-    keyid: keyId(privateKey),
-    subject: typeof sub === 'string' ? sub : undefined,
-    ...options,
-  })
+export function signTestToken(privateKey: KeyObject, claims: AccessTokenClaims = VIEWER): string {
+  return signAccessToken(claims, privateKey)
 }

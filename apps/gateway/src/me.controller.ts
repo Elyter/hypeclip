@@ -1,3 +1,4 @@
+import { type AccessTokenClaims, accessTokenClaimsSchema, CurrentUser } from '@hypeclip/auth'
 import { Controller, Get } from '@nestjs/common'
 import {
   ApiBearerAuth,
@@ -6,9 +7,6 @@ import {
   ApiTags,
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger'
-
-import { CurrentUser } from './decorators'
-import { type AccessTokenClaims, accessTokenClaimsSchema } from './tokens'
 
 @ApiBearerAuth()
 @ApiTags('auth')
