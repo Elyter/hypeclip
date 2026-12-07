@@ -35,12 +35,14 @@ export type ChannelAddRequest = z.infer<typeof channelAddRequestSchema>
 
 /**
  * Réponse à `channel.add` : `added`, `already-watched` (la chaîne l'était déjà, rien n'est
- * changé) ou `not-found` (aucun compte Twitch n'a ce login).
+ * changé), `not-found` (aucun compte Twitch n'a ce login) ou `limit-reached` (déjà
+ * `WATCHED_CHANNELS_MAX` chaînes : au-delà, `channel.list` ne pourrait pas toutes les renvoyer).
  */
 export const channelAddResponseSchema = z.discriminatedUnion('status', [
   z.object({ channel: watchedChannelSchema, status: z.literal('added') }),
   z.object({ channel: watchedChannelSchema, status: z.literal('already-watched') }),
   z.object({ status: z.literal('not-found') }),
+  z.object({ status: z.literal('limit-reached') }),
 ])
 
 export type ChannelAddResponse = z.infer<typeof channelAddResponseSchema>
