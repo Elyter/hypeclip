@@ -81,11 +81,15 @@ function gateway(...replies: Reply[]): FetchMock {
   })
 }
 
-function renderAt(path: string, fetchMock: FetchMock) {
+function renderAt(
+  path: string,
+  fetchMock: FetchMock,
+  queryClient = createQueryClient({ retry: false }),
+) {
   vi.stubGlobal('fetch', fetchMock)
   const router = createMemoryRouter(routes, { initialEntries: [path] })
 
-  render(<App queryClient={createQueryClient({ retry: false })} router={router} />)
+  render(<App queryClient={queryClient} router={router} />)
 
   return router
 }
@@ -208,6 +212,49 @@ describe('AuthProvider', () => {
     expect(refreshCalls(fetchMock)).toHaveLength(2)
   })
 
+  it('la déconnexion réinitialise le cache des requêtes', async () => {
+    const queryClient = createQueryClient({ retry: false })
+    const reset = vi.spyOn(queryClient, 'resetQueries')
+    renderAt('/', gateway('access-1'), queryClient)
+    await screen.findByText('Some_Streamer')
+    expect(reset).not.toHaveBeenCalled()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Se déconnecter' }))
+
+    expect(reset).toHaveBeenCalledOnce()
+  })
+
+  it('un changement de compte (depuis un autre onglet) réinitialise le cache des requêtes', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const queryClient = createQueryClient({ retry: false })
+    const reset = vi.spyOn(queryClient, 'resetQueries')
+    const other: AuthAccess = {
+      ...access('access-2'),
+      user: { ...USER, displayName: 'Other_Streamer', id: '019af0c2-6b1e-7c3a-9d4e-ba9876543210' },
+    }
+    renderAt('/', gateway('access-1', other), queryClient)
+    await screen.findByText('Some_Streamer')
+
+    await act(() => vi.advanceTimersByTimeAsync(14 * 60_000 + 1000))
+
+    expect(await screen.findByText('Other_Streamer')).toBeDefined()
+    expect(reset).toHaveBeenCalledOnce()
+  })
+
+  it("n'affiche pas « Se connecter » pendant le premier renouvellement", async () => {
+    const pending = deferred<string>()
+    renderAt('/', gateway(pending.promise))
+
+    expect(screen.queryByRole('link', { name: 'Se connecter avec Twitch' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Se connecter avec Twitch' })).toBeNull()
+
+    await act(async () => {
+      pending.resolve('access-1')
+      await pending.promise
+    })
+    expect(await screen.findByText('Some_Streamer')).toBeDefined()
+  })
+
   it('repasse en visiteur même si la déconnexion échoue côté gateway', async () => {
     const fetchMock = gateway('access-1')
     renderAt('/', fetchMock)
@@ -222,15 +269,38 @@ describe('AuthProvider', () => {
 
 describe('retour de Twitch', () => {
   it.each([
-    ['error', 'La connexion avec Twitch a échoué. Réessayez.'],
-    ['cancelled', 'Connexion annulée.'],
-  ])('?login=%s affiche un message et retire le paramètre', async (outcome, message) => {
-    const router = renderAt(`/?login=${outcome}`, gateway())
+    ['error', 'alert', 'La connexion avec Twitch a échoué. Réessayez.'],
+    ['cancelled', 'status', 'Connexion annulée.'],
+  ] as const)(
+    '?login=%s affiche un message (%s) et retire le paramètre',
+    async (outcome, role, message) => {
+      const router = renderAt(`/?login=${outcome}`, gateway())
 
-    const alert = await screen.findByRole('alert')
+      const notice = await screen.findByRole(role)
 
-    expect(alert.textContent).toBe(message)
-    expect(router.state.location.search).toBe('')
+      expect(notice.textContent).toContain(message)
+      expect(router.state.location.search).toBe('')
+    },
+  )
+
+  it('le message se ferme', async () => {
+    renderAt('/?login=error', gateway())
+    await screen.findByRole('alert')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Fermer le message' }))
+
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('le message disparaît au changement de page, et ne revient pas avec la page de retour', async () => {
+    const router = renderAt('/?login=error', gateway())
+    await screen.findByRole('alert')
+
+    await act(() => router.navigate('/channels/foo'))
+    expect(screen.queryByRole('alert')).toBeNull()
+
+    await act(() => router.navigate('/'))
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 })
 

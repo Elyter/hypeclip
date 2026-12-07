@@ -4,11 +4,13 @@ import { useAuth } from '../auth/AuthProvider'
 export function AuthButton() {
   const auth = useAuth()
 
+  // Pendant le premier renouvellement, un emplacement vide de la même largeur : un utilisateur
+  // connecté ne voit pas « Se connecter » s'afficher une fraction de seconde à chaque chargement.
   if (auth.status === 'loading') {
     return (
-      <button className="button" disabled type="button">
+      <span aria-hidden="true" className="button auth-pending">
         Se connecter avec Twitch
-      </button>
+      </span>
     )
   }
 

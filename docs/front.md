@@ -45,7 +45,9 @@ Le flux complet est décrit dans [`auth.md`](auth.md#connexion-avec-twitch) ; c�
   - Le délai se compte à partir de la réception, avec la durée de vie lue dans le token (`exp - iat`) : une horloge du poste décalée ne le fausse pas. Il ne descend jamais sous 30 s.
   - En cas de panne, seul un 401 déconnecte. Nouveaux essais après 2 s, 5 s, 15 s, 30 s, puis toutes les minutes, et tout de suite à l'événement `online`. Un appel dure 10 s au plus.
 - **Se déconnecter** : visiteur tout de suite, puis `POST /auth/logout`, même si la gateway ne répond pas. Un renouvellement encore en route est ignoré à son retour. La requête passe sous le même verrou que les renouvellements : elle part après celui d'un autre onglet, avec le dernier cookie.
-- **Retour en erreur** : la gateway ajoute `?login=error` ou `?login=cancelled` ; `LoginNotice` affiche un message puis retire le paramètre de l'URL.
+- **Cache des requêtes** : réinitialisé (`queryClient.resetQueries()`) à la déconnexion et quand le compte change (connexion à un autre compte dans un autre onglet). Les données propres à l'ancien compte disparaissent, les requêtes affichées sont refaites.
+- **Chargement** : pendant le premier renouvellement, l'en-tête garde un emplacement vide à la place du bouton, pour qu'un utilisateur connecté ne voie pas « Se connecter » s'afficher.
+- **Retour en erreur** : la gateway ajoute `?login=error` ou `?login=cancelled` ; `LoginNotice` affiche un message puis retire le paramètre de l'URL. Le message se ferme, et disparaît au changement de page. L'échec est annoncé comme une alerte (`role="alert"`), l'annulation comme un statut (`role="status"`).
 
 Le front et la gateway doivent être sur le même site (même domaine enregistrable) pour que le cookie parte avec les appels : `localhost` en développement.
 

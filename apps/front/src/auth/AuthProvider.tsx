@@ -1,4 +1,5 @@
 import { type AuthAccess, type User } from '@hypeclip/contracts'
+import { useQueryClient } from '@tanstack/react-query'
 import {
   createContext,
   type ReactNode,
@@ -38,9 +39,15 @@ const AuthContext = createContext<AuthContextValue | undefined>(undefined)
  * et réessaie, plus tôt si le navigateur retrouve le réseau.
  *
  * Une déconnexion rend caduc tout renouvellement déjà parti : sa réponse est ignorée.
+ *
+ * À la déconnexion et au changement de compte, le cache des requêtes est réinitialisé : les données
+ * propres à l'ancien compte disparaissent, et les requêtes affichées sont refaites.
  */
 export function AuthProvider({ children }: { readonly children: ReactNode }) {
   const [state, setState] = useState<AuthState>({ status: 'loading' })
+  const queryClient = useQueryClient()
+  // Le compte de la session en cours, pour remarquer un changement de compte (autre onglet).
+  const userId = useRef<string>(undefined)
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
   // Incrémentée à chaque déconnexion : un renouvellement d'une génération passée n'a plus d'effet.
   const generation = useRef(0)
@@ -50,7 +57,12 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
     clearTimeout(timer.current)
     setAccessToken(undefined)
     setState({ status: 'anonymous' })
-  }, [])
+
+    if (userId.current !== undefined) {
+      userId.current = undefined
+      void queryClient.resetQueries()
+    }
+  }, [queryClient])
 
   useEffect(() => {
     let active = true
@@ -75,8 +87,15 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
         return false
       }
 
+      const previous = userId.current
+      userId.current = access.user.id
       setAccessToken(access.accessToken)
       setState({ status: 'authenticated', user: access.user })
+
+      if (previous !== undefined && previous !== access.user.id) {
+        void queryClient.resetQueries()
+      }
+
       schedule(refreshDelay(access))
 
       return true
@@ -134,7 +153,7 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
       setUnauthorizedHandler(undefined)
       globalThis.removeEventListener('online', onOnline)
     }
-  }, [signOut])
+  }, [queryClient, signOut])
 
   const logout = useCallback(async () => {
     signOut()
