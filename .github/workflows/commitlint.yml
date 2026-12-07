@@ -1,0 +1,47 @@
+name: Commitlint
+
+on:
+  pull_request:
+    branches: [develop, main]
+    # edited : corriger le titre relance la vérification.
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  # Nom de job utilisé comme check obligatoire dans la protection des branches : ne pas le renommer.
+  commitlint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22.12
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      # Le titre devient le message du commit de merge sur develop et main.
+      # Passé par env et jamais interpolé dans le script, pour éviter l'injection de commandes.
+      - name: Titre de la PR
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: printf '%s\n' "$PR_TITLE" | pnpm exec commitlint --verbose
+
+      # Les merges gardent chaque commit : on rattrape ceux passés avec --no-verify.
+      - name: Commits de la PR
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: pnpm exec commitlint --from "$BASE_SHA" --to "$HEAD_SHA" --verbose
