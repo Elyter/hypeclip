@@ -139,6 +139,27 @@ describe('clip.list', () => {
     expect(() => parseResponse('clip.list', { clips: [clip], nextCursor: null })).toThrow()
   })
 
+  it('refuse un curseur sur une page vide : elle est forcément la dernière', () => {
+    expect(() =>
+      parseResponse('clip.list', { clips: [], nextCursor: 'MjAyNi0xMi0wN1QwOTozMDowMC4wMDBa' }),
+    ).toThrow()
+  })
+
+  it("refuse un clip dont l'identifiant dépasse 100 caractères", () => {
+    const clip = { ...CLIP, clipId: 'a'.repeat(101) }
+
+    expect(() => parseResponse('clip.list', { clips: [clip], nextCursor: null })).toThrow()
+  })
+
+  it('accepte un curseur qui encode le pire cas : date à la microseconde et clipId de 100', () => {
+    const position = `2026-12-07T09:30:00.123456Z|${'a'.repeat(100)}`
+    const cursor = Buffer.from(position).toString('base64url')
+
+    expect(parseResponse('clip.list', { clips: [CLIP], nextCursor: cursor }).nextCursor).toBe(
+      cursor,
+    )
+  })
+
   it('refuse une réponse sans nextCursor', () => {
     expect(() => parseResponse('clip.list', { clips: [] })).toThrow()
   })
