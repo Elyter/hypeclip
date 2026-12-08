@@ -8,8 +8,13 @@ export function configureApp(
   app: INestApplication,
   config: Pick<GatewayConfig, 'corsOrigins' | 'swagger'>,
 ): void {
+  // credentials : le front envoie le cookie de session à /auth/refresh et /auth/logout (US1).
   // `Retry-After` n'est pas lisible par le front sans être exposé : il en a besoin sur un 429.
-  app.enableCors({ exposedHeaders: ['Retry-After'], origin: config.corsOrigins })
+  app.enableCors({
+    credentials: true,
+    exposedHeaders: ['Retry-After'],
+    origin: config.corsOrigins,
+  })
   // Valide (et convertit) chaque paramètre déclaré avec un schéma : `@Query({ schema })`.
   // Une valeur invalide reçoit 400 avec le détail des champs.
   app.useGlobalPipes(new StandardSchemaValidationPipe())

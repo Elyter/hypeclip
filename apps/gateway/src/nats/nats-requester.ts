@@ -91,10 +91,16 @@ export class NatsRequester implements OnModuleDestroy {
     this.connectionLost.complete()
   }
 
+  /**
+   * `options.timeoutMs` remplace REQUEST_TIMEOUT_MS pour une requête plus lente par nature, comme
+   * `auth.login`, qui attend deux appels à Twitch.
+   */
   async request<S extends RequestSubject>(
     subject: S,
     payload: RequestPayload<S>,
+    options: { timeoutMs?: number } = {},
   ): Promise<ResponsePayload<S>> {
+    const timeoutMs = options.timeoutMs ?? REQUEST_TIMEOUT_MS
     const request = this.validateRequest(subject, payload)
 
     // Pendant une reconnexion, inutile d'envoyer : 503 tout de suite. `disconnected` ne bloque
@@ -119,10 +125,10 @@ export class NatsRequester implements OnModuleDestroy {
               throw new ConnectionLostError()
             }),
           ),
-        ).pipe(timeout(REQUEST_TIMEOUT_MS)),
+        ).pipe(timeout(timeoutMs)),
       )
     } catch (error) {
-      throw this.toHttpError(subject, error)
+      throw this.toHttpError(subject, error, timeoutMs)
     }
 
     try {
@@ -133,9 +139,9 @@ export class NatsRequester implements OnModuleDestroy {
     }
   }
 
-  private toHttpError(subject: RequestSubject, error: unknown): Error {
+  private toHttpError(subject: RequestSubject, error: unknown, timeoutMs: number): Error {
     if (error instanceof TimeoutError) {
-      this.logger.warn(`Pas de réponse sur ${subject} en ${REQUEST_TIMEOUT_MS} ms`)
+      this.logger.warn(`Pas de réponse sur ${subject} en ${String(timeoutMs)} ms`)
 
       return new GatewayTimeoutException("Le service n'a pas répondu à temps")
     }

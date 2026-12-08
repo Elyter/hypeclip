@@ -3,6 +3,7 @@ import { type DynamicModule, Module } from '@nestjs/common'
 import { APP_GUARD } from '@nestjs/core'
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler'
 
+import { AuthRoutesModule } from './auth/auth-routes.module'
 import { ClipsModule } from './clips/clips.module'
 import { type GatewayConfig } from './config'
 import { HealthController } from './health.controller'
@@ -14,13 +15,23 @@ export const RATE_LIMIT = { limit: 100, ttl: 60_000 }
 
 @Module({})
 export class AppModule {
-  static forRoot(config: Pick<GatewayConfig, 'jwtPublicKeys' | 'natsUrl'>): DynamicModule {
+  static forRoot(
+    config: Pick<
+      GatewayConfig,
+      'corsOrigins' | 'frontUrl' | 'jwtPublicKeys' | 'natsUrl' | 'twitch'
+    >,
+  ): DynamicModule {
     return {
       controllers: [HealthController, MeController],
       imports: [
         AuthModule.forRoot({ publicKeys: config.jwtPublicKeys }),
         NatsModule.forRoot({ natsUrl: config.natsUrl }),
         ThrottlerModule.forRoot({ throttlers: [{ name: 'default', ...RATE_LIMIT }] }),
+        AuthRoutesModule.forRoot({
+          corsOrigins: config.corsOrigins,
+          frontUrl: config.frontUrl,
+          twitch: config.twitch,
+        }),
         ClipsModule,
       ],
       module: AppModule,

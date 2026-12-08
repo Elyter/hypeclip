@@ -8,28 +8,35 @@ front ──HTTP──▶ gateway ──NATS (requête/réponse)──▶ clip-s
 
 ## Configuration
 
-| Variable               | Défaut                   | Rôle                                                                                                                               |
-| ---------------------- | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `GATEWAY_PORT`         | `3000`                   | Port HTTP                                                                                                                          |
-| `HOST`                 | `127.0.0.1`              | `0.0.0.0` dans un conteneur                                                                                                        |
-| `NATS_URL`             | `nats://127.0.0.1:4222`  | Serveur NATS                                                                                                                       |
-| `JWT_PUBLIC_KEY`       | obligatoire              | Clé(s) publique(s) RS256 de `user-service`, PEM ou PEM en base64 (`pnpm jwt:keys`), séparées par des virgules pendant une rotation |
-| `GATEWAY_CORS_ORIGINS` | `http://localhost:5173`  | Origines autorisées en CORS, séparées par des virgules                                                                             |
-| `GATEWAY_SWAGGER`      | voir [Swagger](#swagger) | `true` ou `false` : sert Swagger sur `/docs` et `/docs-json`                                                                       |
+| Variable               | Défaut                   | Rôle                                                                                                                                      |
+| ---------------------- | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `GATEWAY_PORT`         | `3000`                   | Port HTTP                                                                                                                                 |
+| `HOST`                 | `127.0.0.1`              | `0.0.0.0` dans un conteneur                                                                                                               |
+| `NATS_URL`             | `nats://127.0.0.1:4222`  | Serveur NATS                                                                                                                              |
+| `JWT_PUBLIC_KEY`       | obligatoire              | Clé(s) publique(s) RS256 de `user-service`, PEM ou PEM en base64 (`pnpm jwt:keys`), séparées par des virgules pendant une rotation        |
+| `GATEWAY_CORS_ORIGINS` | origine de `FRONT_URL`   | Origines autorisées en CORS, séparées par des virgules. Doit contenir l'origine de `FRONT_URL`                                            |
+| `GATEWAY_SWAGGER`      | voir [Swagger](#swagger) | `true` ou `false` : sert Swagger sur `/docs` et `/docs-json`                                                                              |
+| `TWITCH_CLIENT_ID`     | obligatoire              | Identifiant public de l'app Twitch, pour la redirection vers Twitch ; le secret n'entre jamais dans la gateway                            |
+| `TWITCH_REDIRECT_URI`  | obligatoire              | Le callback, `http://localhost:3000/auth/twitch/callback` en local, déclaré dans la console Twitch. En `https`, les cookies sont `Secure` |
+| `FRONT_URL`            | `http://localhost:5173`  | Où renvoyer le visiteur après la connexion                                                                                                |
 
 Pendant une rotation de clés, `JWT_PUBLIC_KEY=<nouvelle>,<ancienne>` : un token est vérifié avec la clé que désigne son `kid`.
 
-La gateway refuse de démarrer si `JWT_PUBLIC_KEY` manque ou contient une clé invalide (clé privée, RSA de moins de 2048 bits). `pnpm jwt:keys` la crée dans `.env` ; `pnpm stack:dev` le fait s'il le faut (voir [`auth.md`](auth.md)).
+La gateway refuse de démarrer si `JWT_PUBLIC_KEY` manque ou contient une clé invalide (clé privée, RSA de moins de 2048 bits), si `TWITCH_CLIENT_ID` ou `TWITCH_REDIRECT_URI` manque, si `TWITCH_REDIRECT_URI` ou `FRONT_URL` n'est pas une URL http(s), ou si `GATEWAY_CORS_ORIGINS` ne contient pas l'origine de `FRONT_URL` (le front ne pourrait pas renouveler la session juste après la connexion). `pnpm jwt:keys` la crée dans `.env` ; `pnpm stack:dev` le fait s'il le faut (voir [`auth.md`](auth.md)).
 
 ## Routage
 
 Chaque route HTTP correspond à une requête NATS dont le contrat est dans `@hypeclip/contracts` ([`nats.md`](nats.md)). La gateway valide la requête avant l'envoi et la réponse à la réception : un service ne peut pas faire passer au front une donnée hors contrat (par exemple une url de clip en `javascript:`).
 
-| Route         | Accès                     | Sujet NATS  | Service        | Contenu                                   |
-| ------------- | ------------------------- | ----------- | -------------- | ----------------------------------------- |
-| `GET /clips`  | public                    | `clip.list` | `clip-service` | Une page du fil, global ou d'une chaîne   |
-| `GET /me`     | tout utilisateur connecté | aucun       |                | Les claims du token : `{ sub, role }`     |
-| `GET /health` | public, sans limite       | aucun       |                | Healthcheck de Compose, absent de Swagger |
+| Route                       | Accès                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | Sujet NATS  | Service        | Contenu                                                        |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- | -------------- | -------------------------------------------------------------- |
+| `GET /clips`                | public                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | `clip.list` | `clip-service` | Une page du fil, global ou d'une chaîne                        |
+| `GET /me`                   | tout utilisateur connecté                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | aucun       |                | Les claims du token : `{ sub, role }`                          |
+| `GET /auth/twitch`          | public                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | aucun       |                | Redirige vers Twitch, voir [Connexion](#connexion-avec-twitch) |
+| `GET /auth/twitch/callback` | Efface le cookie de state. `state` absent ou différent du cookie (comparé en temps constant) : retour à `FRONT_URL?login=error`. Refus sur Twitch : `?login=cancelled`. Sinon `auth.login { code }`, avec 10 s de délai (deux appels à Twitch) : cookie `hc_refresh` puis retour à `FRONT_URL`. Session nulle ou erreur : `?login=error`. Chaque refus est journalisé en `warn`, sans le code ni le state. Si le navigateur avait déjà un `hc_refresh`, son ancienne session est révoquée au mieux (`auth.logout`, sans retarder la redirection). Limité à 10 requêtes par minute et par IP. |
+| `POST /auth/refresh`        | Origine refusée : 403. Cookie absent ou hors format : 401. Sinon `auth.refresh` : 200 `{ accessToken, accessTokenExpiresAt, user }` (`authAccessSchema`, sans le refresh token) et nouveau cookie ; session nulle : 401 et cookie effacé.                                                                                                                                                                                                                                                                                                                                                    |
+| `POST /auth/logout`         | Origine refusée : 403. Efface le cookie, puis `auth.logout` s'il y en avait un. 204, ou l'erreur de `user-service` (le cookie est effacé quand même).                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `GET /health`               | public, sans limite                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | aucun       |                | Healthcheck de Compose, absent de Swagger                      |
 
 ### `GET /clips`
 
@@ -45,13 +52,32 @@ La réponse est `{ clips, nextCursor }`, du plus récent au plus ancien. `nextCu
 
 Le fil est public : un visiteur voit les clips sans se connecter, comme sur Twitch. Le fil « Mes chaînes » (US10) demandera un token.
 
+### Connexion avec Twitch
+
+Le flux complet et les refresh tokens sont décrits dans [`auth.md`](auth.md#connexion-avec-twitch). Côté gateway :
+
+| Route                       | Effet                                                                                                                                                                                                                                                                                                                                     |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /auth/twitch`          | Tire un `state` aléatoire (32 octets), le pose dans le cookie `hc_oauth_state` (10 min, `Path=/auth/twitch`) et redirige (302) vers `id.twitch.tv/oauth2/authorize`, sans scope. À ouvrir en navigation pleine page, pas en `fetch`.                                                                                                      |
+| `GET /auth/twitch/callback` | Efface le cookie de state. `state` absent ou différent du cookie (comparé en temps constant) : retour à `FRONT_URL?login=error`. Refus sur Twitch : `?login=cancelled`. Sinon `auth.login { code }`, avec 10 s de délai (deux appels à Twitch) : cookie `hc_refresh` puis retour à `FRONT_URL`. Session nulle ou erreur : `?login=error`. |
+| `POST /auth/refresh`        | Cookie absent ou hors format : 401. Sinon `auth.refresh` : 200 `{ accessToken, accessTokenExpiresAt, user }` (`authAccessSchema`, sans le refresh token) et nouveau cookie ; session nulle : 401 et cookie effacé.                                                                                                                        |
+| `POST /auth/logout`         | Efface le cookie, puis `auth.logout` s'il y en avait un. 204, ou l'erreur de `user-service` (le cookie est effacé quand même).                                                                                                                                                                                                            |
+
+Le cookie `hc_refresh` est `HttpOnly`, `SameSite=Lax`, `Path=/auth`, et dure jusqu'à l'expiration du refresh token. Il est `Secure` quand `TWITCH_REDIRECT_URI` est en `https`. Le front l'envoie avec `fetch(..., { credentials: 'include' })` : le CORS de la gateway autorise donc les credentials pour les origines de `GATEWAY_CORS_ORIGINS`.
+
+Pas de jeton CSRF en plus : `SameSite=Lax` bloque le cookie sur un `POST` venu d'un autre site, et la réponse de `/auth/refresh` n'est lisible que depuis une origine CORS autorisée. `SameSite=Lax` n'arrête pas une autre origine du même site (un autre port de `localhost`, un autre sous-domaine) : la gateway refuse donc (403) un `POST /auth/*` dont l'en-tête `Origin` n'est ni dans `GATEWAY_CORS_ORIGINS` ni la gateway elle-même (Swagger). Une requête sans `Origin` (curl) passe. Cela suppose que le front et la gateway sont sur le **même site** (même domaine enregistrable), voir [`auth.md`](auth.md#même-site-pour-le-front-et-la-gateway).
+
+Aucun token n'apparaît dans une URL ni dans un log : après le callback, le front obtient son access token par `POST /auth/refresh`.
+
+`NatsRequester.request(sujet, payload, { timeoutMs })` accepte un délai propre à la requête ; sans option, 3 s.
+
 ### Erreurs
 
 | Code | Cause                                                                     |
 | ---- | ------------------------------------------------------------------------- |
 | 400  | Paramètre invalide, ou requête refusée par le service (`INVALID_REQUEST`) |
 | 401  | Token manquant ou invalide sur une route protégée                         |
-| 403  | Rôle insuffisant                                                          |
+| 403  | Rôle insuffisant, ou `POST /auth/*` depuis une origine non autorisée      |
 | 429  | Limite de débit atteinte                                                  |
 | 500  | La gateway a construit une requête NATS hors contrat (bug de la gateway)  |
 | 502  | Le service a échoué, ou sa réponse ne respecte pas le contrat             |
@@ -98,7 +124,7 @@ La documentation est servie sur http://localhost:3000/docs, et le document OpenA
 
 ## Limite de débit
 
-`@nestjs/throttler`, appliqué à toutes les routes sauf `/health` : **100 requêtes par minute, par adresse IP et par route**. Au-delà, la gateway répond 429 avec un en-tête `Retry-After`, exposé en CORS (`Access-Control-Expose-Headers`) pour que le front puisse le lire. Le compteur est par route : une page du front qui appelle plusieurs routes ne consomme pas un compteur commun.
+`@nestjs/throttler`, appliqué à toutes les routes sauf `/health` : **100 requêtes par minute, par adresse IP et par route** (10 pour `GET /auth/twitch/callback`, dont chaque appel peut coûter deux appels à Twitch). Au-delà, la gateway répond 429 avec un en-tête `Retry-After`, exposé en CORS (`Access-Control-Expose-Headers`) pour que le front puisse le lire. Le compteur est par route : une page du front qui appelle plusieurs routes ne consomme pas un compteur commun.
 
 Limites connues :
 
