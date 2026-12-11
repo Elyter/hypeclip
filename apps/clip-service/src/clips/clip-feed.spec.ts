@@ -50,6 +50,8 @@ describe('PrismaClipFeed', () => {
       expect.objectContaining({
         where: {
           channelLogin: 'streamer_1',
+          // Borne de l'index, en plus du OR qui départage les clips du même instant.
+          confirmedAt: { lte: confirmedAt },
           OR: [{ confirmedAt: { lt: confirmedAt } }, { clipId: { lt: 'Clip03' }, confirmedAt }],
           status: 'confirmed',
         },
