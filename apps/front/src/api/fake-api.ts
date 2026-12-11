@@ -4,7 +4,8 @@ import { CLIP_PAGE_SIZE } from './clips'
 
 /**
  * Fausse gateway, pour développer sans le back (`VITE_FAKE_API=true`) et pour les tests.
- * Elle répond à `GET /clips` comme la vraie : même pagination par curseur, mêmes schémas.
+ * Elle répond à `GET /clips` comme la vraie : même pagination par curseur, mêmes schémas. Côté
+ * connexion, le visiteur n'a jamais de session : `POST /auth/refresh` répond 401.
  */
 
 const FAKE_CHANNELS = [
@@ -33,6 +34,14 @@ export function createFakeFetch(
 
     if (delayMs > 0) {
       await new Promise((resolve) => setTimeout(resolve, delayMs))
+    }
+
+    if (url.pathname.endsWith('/auth/refresh')) {
+      return Response.json({ message: 'Pas de session' }, { status: 401 })
+    }
+
+    if (url.pathname.endsWith('/auth/logout')) {
+      return new Response(null, { status: 204 })
     }
 
     if (!url.pathname.endsWith('/clips')) {

@@ -78,3 +78,42 @@ export const clipListResponseSchema = z
   })
 
 export type ClipListResponse = z.infer<typeof clipListResponseSchema>
+
+/** Un vote : +1 ou -1. */
+export const clipVoteValueSchema = z.union([z.literal(1), z.literal(-1)])
+
+/**
+ * Requête `clip.vote` (US14) : le vote d'un utilisateur connecté sur un clip. Un utilisateur a un
+ * seul vote par clip : voter à nouveau remplace son vote, il ne s'ajoute pas.
+ */
+export const clipVoteRequestSchema = z.object({
+  clipId: clipConfirmedSchema.shape.clipId,
+  userId: z.uuid(),
+  value: clipVoteValueSchema,
+})
+
+export type ClipVoteRequest = z.infer<typeof clipVoteRequestSchema>
+
+/** Réponse à `clip.vote` : la somme des votes du clip, `null` si aucun clip confirmé n'a cet id. */
+export const clipVoteResponseSchema = z.object({
+  score: z.int().nullable(),
+})
+
+export type ClipVoteResponse = z.infer<typeof clipVoteResponseSchema>
+
+/** Nombre maximal de clips renvoyés par `clip.trending`. */
+export const CLIP_TRENDING_MAX_LIMIT = 50
+
+/** Requête `clip.trending` (US14) : les clips tendance, les mieux notés compte tenu de leur âge. */
+export const clipTrendingRequestSchema = z.object({
+  limit: z.int().min(1).max(CLIP_TRENDING_MAX_LIMIT),
+})
+
+export type ClipTrendingRequest = z.infer<typeof clipTrendingRequestSchema>
+
+/** Réponse à `clip.trending` : du plus tendance au moins tendance, avec la somme des votes. */
+export const clipTrendingResponseSchema = z.object({
+  clips: z.array(clipSchema.extend({ score: z.int() })).max(CLIP_TRENDING_MAX_LIMIT),
+})
+
+export type ClipTrendingResponse = z.infer<typeof clipTrendingResponseSchema>

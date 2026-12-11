@@ -15,7 +15,14 @@ import {
   channelRemoveRequestSchema,
   channelRemoveResponseSchema,
 } from './channel.js'
-import { clipListRequestSchema, clipListResponseSchema } from './clip.js'
+import {
+  clipListRequestSchema,
+  clipListResponseSchema,
+  clipTrendingRequestSchema,
+  clipTrendingResponseSchema,
+  clipVoteRequestSchema,
+  clipVoteResponseSchema,
+} from './clip.js'
 import { userGetRequestSchema, userGetResponseSchema } from './user.js'
 
 /**
@@ -31,6 +38,8 @@ export const requestSubjects = {
   channelList: 'channel.list',
   channelRemove: 'channel.remove',
   clipList: 'clip.list',
+  clipTrending: 'clip.trending',
+  clipVote: 'clip.vote',
   userGet: 'user.get',
 } as const
 
@@ -61,6 +70,11 @@ export const requestContracts = {
     response: channelRemoveResponseSchema,
   },
   [requestSubjects.clipList]: { request: clipListRequestSchema, response: clipListResponseSchema },
+  [requestSubjects.clipTrending]: {
+    request: clipTrendingRequestSchema,
+    response: clipTrendingResponseSchema,
+  },
+  [requestSubjects.clipVote]: { request: clipVoteRequestSchema, response: clipVoteResponseSchema },
   [requestSubjects.userGet]: { request: userGetRequestSchema, response: userGetResponseSchema },
 } as const
 
