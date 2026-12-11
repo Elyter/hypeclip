@@ -14,6 +14,8 @@ import { CLIP_STORE, type ClipStore } from './clip-store'
 
 /** Groupe de la file NATS : un moment n'est reçu que par une instance de clip-service. */
 const QUEUE_GROUP = 'clip-service'
+/** Moments `pending` remis en file au démarrage, au plus. */
+export const RESUME_LIMIT = 1000
 
 /** Écoute `moment.detected`, enregistre le moment en attente et ajoute la création de son clip. */
 @Injectable()
@@ -56,6 +58,7 @@ export class MomentConsumerService implements BeforeApplicationShutdown, OnAppli
     await this.redis.connect()
     await this.nats.connect()
     this.queue.start()
+    await this.resumePending()
     this.subscription = this.nats.subscribe(eventSubjects.momentDetected, QUEUE_GROUP)
     this.logger.log(`Écoute de ${eventSubjects.momentDetected}`)
     this.consuming = this.consume(this.subscription)
@@ -73,12 +76,33 @@ export class MomentConsumerService implements BeforeApplicationShutdown, OnAppli
       return
     }
 
-    // Une panne de Postgres ou de Redis ne doit pas arrêter l'écoute : le moment est perdu, pas le service.
+    // Une panne de Postgres ou de Redis ne doit pas arrêter l'écoute. Un moment non enregistré est
+    // perdu ; un moment enregistré mais sans job est remis en file au prochain démarrage.
     try {
       await this.store.savePending(moment)
       await this.queue.enqueue(moment.momentId)
     } catch (error) {
       this.logger.error(`Moment ${moment.momentId} non enregistré`, (error as Error).stack)
+    }
+  }
+
+  /**
+   * Remet en file les moments `pending` : ceux dont l'ajout du job a échoué après leur
+   * enregistrement. Sans effet sur ceux qui ont déjà un job (jobId = momentId).
+   */
+  async resumePending(): Promise<void> {
+    try {
+      const momentIds = await this.store.pendingMomentIds(RESUME_LIMIT)
+
+      for (const momentId of momentIds) {
+        await this.queue.enqueue(momentId)
+      }
+
+      if (momentIds.length > 0) {
+        this.logger.log(`${momentIds.length} moment(s) pending remis en file`)
+      }
+    } catch (error) {
+      this.logger.error('Moments pending non repris au démarrage', (error as Error).stack)
     }
   }
 
