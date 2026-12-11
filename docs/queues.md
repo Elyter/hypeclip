@@ -16,4 +16,6 @@ Pourquoi une queue plutôt que traiter `moment.detected` directement :
 
 Le `jobId` est l'identifiant du moment : ajouter deux fois le même moment ne crée qu'un job. Les jobs terminés ou en échec sont gardés (1 000 au plus de chaque) pour le diagnostic.
 
-L'attente entre deux essais dépasse au total les 90 s du verrou de création : un job repris après l'arrêt brutal d'une instance retrouve le verrou libéré. Le détail du traitement est dans [clips.md](clips.md).
+Un job qui trouve le verrou de création tenu par un autre worker (ou laissé par une instance tuée, 90 s au plus) est remis 30 s plus tard sans consommer d'essai. Quand BullMQ abandonne un job (essais épuisés), un écouteur de l'événement `failed` passe le moment en `failed` et publie `clip.failed` s'il est encore `pending`.
+
+La file (producteur) n'a pas de file d'attente hors ligne : si Redis est coupé, l'ajout d'un job échoue tout de suite au lieu de bloquer l'écoute des moments. Le worker, lui, attend Redis (`maxRetriesPerRequest: null`, exigé par BullMQ). Le détail du traitement est dans [clips.md](clips.md).
