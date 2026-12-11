@@ -26,6 +26,12 @@ export interface TwitchIdentity {
 
 const tokenResponseSchema = z.object({ access_token: z.string().min(1) })
 
+/** Corps d'un refus de Twitch : `{ status, message }`. */
+const refusalSchema = z.object({ message: z.string() })
+
+/** Longueur maximale du message de Twitch repris dans le journal. */
+const REFUSAL_MESSAGE_MAX_LENGTH = 200
+
 const usersResponseSchema = z.object({
   data: z
     .array(
@@ -66,6 +72,9 @@ export class TwitchOAuthClient {
     })
 
     if (response.status === 400) {
+      const reason = await this.refusalMessage(response, [code, clientSecret])
+      this.logger.warn(`Twitch a refusé le code de connexion (400) : ${reason}`)
+
       return null
     }
 
@@ -116,6 +125,26 @@ export class TwitchOAuthClient {
     }
 
     return result.data
+  }
+
+  /**
+   * Le champ `message` d'une réponse de refus, sur une ligne et tronqué, pour le journal. Les
+   * valeurs de `secrets` (code, secret de l'app) en sont masquées : Twitch pourrait les renvoyer.
+   */
+  private async refusalMessage(response: Response, secrets: string[]): Promise<string> {
+    const body = refusalSchema.safeParse(await response.json().catch(() => {}))
+
+    if (!body.success) {
+      return 'sans message'
+    }
+
+    let message = body.data.message
+
+    for (const secret of secrets.filter(Boolean)) {
+      message = message.replaceAll(secret, '[masqué]')
+    }
+
+    return message.replaceAll(/\s+/g, ' ').trim().slice(0, REFUSAL_MESSAGE_MAX_LENGTH)
   }
 
   /** fetch avec timeout, dont les erreurs de transport deviennent des TwitchOAuthError. */

@@ -5,12 +5,7 @@ import { randomUUID } from 'node:crypto'
 
 import { TokenService } from '../tokens/token.service'
 import { UsersService } from '../users/users.service'
-import {
-  decideRefresh,
-  generateRefreshToken,
-  hashRefreshToken,
-  REFRESH_TOKEN_TTL_MS,
-} from './refresh-token'
+import { generateRefreshToken, hashRefreshToken, REFRESH_TOKEN_TTL_MS } from './refresh-token'
 import { RefreshTokenStore, type StoredRefreshToken } from './refresh-token.store'
 
 /**
@@ -28,15 +23,13 @@ export class SessionService {
     private readonly tokens: TokenService,
   ) {}
 
-  /** Révoque la famille du token. `true` si au moins un token a été révoqué. */
+  /**
+   * Révoque la famille du token, dès qu'il est connu, même déjà utilisé ou révoqué : se déconnecter
+   * avec un token écarté coupe aussi celui qui détient le dernier. `true` si au moins un token a
+   * été révoqué.
+   */
   async logout(refreshToken: string): Promise<boolean> {
-    const token = await this.store.findByHash(hashRefreshToken(refreshToken))
-
-    if (!token || token.revokedAt) {
-      return false
-    }
-
-    return (await this.store.revokeFamily(token.familyId, new Date())) > 0
+    return (await this.store.revokeFamilyOf(hashRefreshToken(refreshToken))) > 0
   }
 
   /** Ouvre une session pour un utilisateur qui vient de se connecter : une nouvelle famille. */
@@ -56,49 +49,21 @@ export class SessionService {
 
   /** Renouvelle la session. `null` si le token est inconnu, expiré, révoqué ou réutilisé. */
   async refresh(refreshToken: string): Promise<AuthSession | null> {
-    const tokenHash = hashRefreshToken(refreshToken)
+    const next = generateRefreshToken()
+    const renewal = await this.store.renew(hashRefreshToken(refreshToken), hashRefreshToken(next))
 
-    // Deux passages au plus : une rotation perdue face à un renouvellement simultané se relit,
-    // et tombe alors dans le délai de grâce.
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const token = await this.store.findByHash(tokenHash)
-      const successor = token?.replacedById ? await this.store.findById(token.replacedById) : null
-      const now = new Date()
-      const decision = decideRefresh(token, successor, now)
-
-      if (!token || decision === 'invalid') {
-        return null
-      }
-
-      if (decision === 'reuse') {
-        await this.store.revokeFamily(token.familyId, now)
-        this.logger.warn(
-          `Refresh token réutilisé : famille ${token.familyId} du compte ${token.userId} révoquée`,
-        )
-
-        return null
-      }
-
-      const next = generateRefreshToken()
-      const nextToken = {
-        expiresAt: new Date(now.getTime() + REFRESH_TOKEN_TTL_MS),
-        tokenHash: hashRefreshToken(next),
-      }
-      const issued =
-        decision === 'rotate'
-          ? await this.store.rotate(token, nextToken, now)
-          : await this.store.create({
-              ...nextToken,
-              familyId: token.familyId,
-              userId: token.userId,
-            })
-
-      if (issued) {
-        return this.sessionFor(issued, next)
-      }
+    if (renewal.decision === 'invalid') {
+      return null
     }
 
-    return null
+    if (renewal.decision === 'reuse') {
+      const { familyId, userId } = renewal.presented
+      this.logger.warn(`Refresh token réutilisé : famille ${familyId} du compte ${userId} révoquée`)
+
+      return null
+    }
+
+    return this.sessionFor(renewal.issued, next)
   }
 
   private session(user: User, refreshToken: string, refreshTokenExpiresAt: Date): AuthSession {

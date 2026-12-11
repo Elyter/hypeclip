@@ -13,7 +13,8 @@ export const REFRESH_GRACE_MS = 30_000
 /**
  * - `rotate` : token actif, à remplacer ;
  * - `grace` : token tout juste remplacé, rejoué dans le délai de grâce ;
- * - `reuse` : token déjà utilisé, hors délai de grâce : probablement volé, la famille est révoquée ;
+ * - `reuse` : token déjà utilisé (ou écarté) hors délai de grâce : probablement volé, la famille est
+ *   révoquée ;
  * - `invalid` : token inconnu, expiré ou révoqué.
  */
 export type RefreshDecision = 'grace' | 'invalid' | 'reuse' | 'rotate'

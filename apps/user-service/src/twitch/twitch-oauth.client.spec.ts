@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { type UserServiceConfig } from '../config'
@@ -78,6 +79,37 @@ describe('TwitchOAuthClient.exchangeCode', () => {
     const { client } = setup(json(400, { message: 'Invalid authorization code', status: 400 }))
 
     await expect(client.exchangeCode(CODE)).resolves.toBeNull()
+  })
+
+  it('journalise le refus (400) en warn, avec le message de Twitch', async () => {
+    const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => {})
+    const { client } = setup(json(400, { message: 'Invalid authorization code', status: 400 }))
+
+    await client.exchangeCode(CODE)
+
+    expect(warn).toHaveBeenCalledOnce()
+    expect(String(warn.mock.calls[0]?.[0])).toContain('Invalid authorization code')
+  })
+
+  it('le warn du refus ne reprend ni le code ni le secret, même renvoyés par Twitch', async () => {
+    const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => {})
+    const { client } = setup(json(400, { message: `bad code ${CODE} for ${SECRET}\nfake line` }))
+
+    await client.exchangeCode(CODE)
+
+    const logged = String(warn.mock.calls[0]?.[0])
+    expect(logged).toContain('bad code')
+    expect(logged).not.toContain(CODE)
+    expect(logged).not.toContain(SECRET)
+    expect(logged).not.toContain('\n')
+  })
+
+  it('journalise aussi un refus (400) sans message lisible', async () => {
+    const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => {})
+    const { client } = setup(new Response('pas du json', { status: 400 }))
+
+    await expect(client.exchangeCode(CODE)).resolves.toBeNull()
+    expect(warn).toHaveBeenCalledOnce()
   })
 
   it('lève 502 sur un 200 sans access_token', async () => {

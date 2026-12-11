@@ -6,8 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { type UserServiceConfig } from '../config'
 import { TokenService } from '../tokens/token.service'
 import { type UsersService } from '../users/users.service'
-import { hashRefreshToken } from './refresh-token'
-import { type RefreshTokenStore, type StoredRefreshToken } from './refresh-token.store'
+import { decideRefresh, hashRefreshToken, REFRESH_TOKEN_TTL_MS } from './refresh-token'
+import {
+  type RefreshTokenStore,
+  type Renewal,
+  type StoredRefreshToken,
+} from './refresh-token.store'
 import { SessionService } from './session.service'
 
 const { privateKey, publicKey } = generateKeyPairSync('rsa', {
@@ -31,12 +35,10 @@ const USER: User = {
 type Row = StoredRefreshToken & { tokenHash: string }
 
 /**
- * Stockage en mémoire qui respecte le contrat de RefreshTokenStore, y compris le `null` de
- * `rotate` quand un autre renouvellement a réclamé le token d'abord.
+ * Stockage en mémoire qui respecte le contrat de RefreshTokenStore. Chaque appel est atomique, comme
+ * les transactions sous verrou de famille du vrai stockage (session.integration.test.ts).
  */
 class MemoryStore {
-  /** Simule un renouvellement concurrent qui gagne la prochaine rotation. */
-  loseNextRotation = false
   readonly rows: Row[] = []
 
   /** La ligne d'un token en clair. */
@@ -45,6 +47,58 @@ class MemoryStore {
   }
 
   create(data: { expiresAt: Date; familyId: string; tokenHash: string; userId: string }) {
+    return Promise.resolve(this.public(this.insert(data)))
+  }
+
+  renew(tokenHash: string, nextTokenHash: string): Promise<Renewal> {
+    const token = this.rows.find((row) => row.tokenHash === tokenHash)
+    const successor = this.rows.find((row) => row.id === token?.replacedById)
+    const now = new Date()
+    const decision = decideRefresh(token ?? null, successor ?? null, now)
+
+    if (!token || decision === 'invalid') {
+      return Promise.resolve({ decision: 'invalid' })
+    }
+
+    if (decision === 'reuse') {
+      this.revoke(token.familyId, now)
+
+      return Promise.resolve({ decision, presented: this.public(token) })
+    }
+
+    const issued = this.insert({
+      expiresAt: new Date(now.getTime() + REFRESH_TOKEN_TTL_MS),
+      familyId: token.familyId,
+      tokenHash: nextTokenHash,
+      userId: token.userId,
+    })
+
+    if (decision === 'rotate') {
+      token.usedAt = now
+      token.replacedById = issued.id
+
+      for (const other of this.rows) {
+        if (
+          other.familyId === token.familyId &&
+          other !== issued &&
+          !other.usedAt &&
+          !other.revokedAt
+        ) {
+          other.usedAt = now
+        }
+      }
+    }
+
+    return Promise.resolve({ decision, issued: this.public(issued) })
+  }
+
+  revokeFamilyOf(tokenHash: string) {
+    const token = this.rows.find((row) => row.tokenHash === tokenHash)
+
+    return Promise.resolve(token ? this.revoke(token.familyId, new Date()) : 0)
+  }
+
+  private insert(data: { expiresAt: Date; familyId: string; tokenHash: string; userId: string }) {
     const row: Row = {
       ...data,
       id: randomUUID(),
@@ -54,69 +108,7 @@ class MemoryStore {
     }
     this.rows.push(row)
 
-    return Promise.resolve(this.public(row))
-  }
-
-  findByHash(tokenHash: string) {
-    const row = this.rows.find((candidate) => candidate.tokenHash === tokenHash)
-
-    return Promise.resolve(row ? this.public(row) : null)
-  }
-
-  findById(id: string) {
-    const row = this.rows.find((candidate) => candidate.id === id)
-
-    return Promise.resolve(row ? this.public(row) : null)
-  }
-
-  revokeFamily(familyId: string, now: Date) {
-    const rows = this.rows.filter((row) => row.familyId === familyId && !row.revokedAt)
-
-    for (const row of rows) {
-      row.revokedAt = now
-    }
-
-    return Promise.resolve(rows.length)
-  }
-
-  async rotate(old: StoredRefreshToken, next: { expiresAt: Date; tokenHash: string }, now: Date) {
-    const row = this.row(old.id)
-
-    if (this.loseNextRotation) {
-      this.loseNextRotation = false
-      // L'autre requête a réclamé le token et émis son remplaçant.
-      const winner = await this.create({
-        ...next,
-        familyId: row.familyId,
-        tokenHash: 'winner',
-        userId: row.userId,
-      })
-      row.usedAt = now
-      row.replacedById = winner.id
-
-      return null
-    }
-
-    if (row.usedAt || row.revokedAt || row.expiresAt <= now) {
-      return null
-    }
-
-    const created = await this.create({ ...next, familyId: row.familyId, userId: row.userId })
-    row.usedAt = now
-    row.replacedById = created.id
-
-    for (const other of this.rows) {
-      if (
-        other.familyId === row.familyId &&
-        other.id !== created.id &&
-        !other.usedAt &&
-        !other.revokedAt
-      ) {
-        other.revokedAt = now
-      }
-    }
-
-    return created
+    return row
   }
 
   private public(row: Row): StoredRefreshToken {
@@ -125,14 +117,14 @@ class MemoryStore {
     return { expiresAt, familyId, id, replacedById, revokedAt, usedAt, userId }
   }
 
-  private row(id: string): Row {
-    const row = this.rows.find((candidate) => candidate.id === id)
+  private revoke(familyId: string, now: Date): number {
+    const rows = this.rows.filter((row) => row.familyId === familyId && !row.revokedAt)
 
-    if (!row) {
-      throw new Error(`ligne ${id} inconnue`)
+    for (const row of rows) {
+      row.revokedAt = now
     }
 
-    return row
+    return rows.length
   }
 }
 
@@ -236,16 +228,6 @@ describe('SessionService', () => {
       await expect(service.refresh(second?.refreshToken ?? '')).resolves.not.toBeNull()
     })
 
-    it('rotation perdue (course) retombe sur la grâce', async () => {
-      const opened = await service.open(USER)
-      store.loseNextRotation = true
-
-      const refreshed = await service.refresh(opened.refreshToken)
-
-      expect(refreshed).not.toBeNull()
-      expect(store.rows.every((row) => !row.revokedAt)).toBe(true)
-    })
-
     it('réutilisation après 30 s : toute la famille est révoquée, y compris le dernier token', async () => {
       const opened = await service.open(USER)
       const latest = await service.refresh(opened.refreshToken)
@@ -257,7 +239,7 @@ describe('SessionService', () => {
       await expect(service.refresh(latest?.refreshToken ?? '')).resolves.toBeNull()
     })
 
-    it('après une grâce, la rotation suivante révoque le token orphelin', async () => {
+    it('après une grâce, la rotation suivante écarte le token orphelin sans le révoquer', async () => {
       const opened = await service.open(USER)
       const orphan = await service.refresh(opened.refreshToken)
       const kept = await service.refresh(opened.refreshToken)
@@ -265,10 +247,22 @@ describe('SessionService', () => {
       const next = await service.refresh(kept?.refreshToken ?? '')
 
       expect(next).not.toBeNull()
-      expect(store.byToken(orphan?.refreshToken ?? '')?.revokedAt).not.toBeNull()
-      await expect(service.refresh(orphan?.refreshToken ?? '')).resolves.toBeNull()
-      // Le token orphelin est seulement écarté : le reste de la famille vit toujours.
+      const row = store.byToken(orphan?.refreshToken ?? '')
+      expect(row?.usedAt).not.toBeNull()
+      expect(row?.revokedAt).toBeNull()
       await expect(service.refresh(next?.refreshToken ?? '')).resolves.not.toBeNull()
+    })
+
+    it('un token orphelin présenté de nouveau est une réutilisation : la famille est révoquée', async () => {
+      const opened = await service.open(USER)
+      const orphan = await service.refresh(opened.refreshToken)
+      const kept = await service.refresh(opened.refreshToken)
+      const next = await service.refresh(kept?.refreshToken ?? '')
+
+      await expect(service.refresh(orphan?.refreshToken ?? '')).resolves.toBeNull()
+
+      expect(store.rows.every((candidate) => candidate.revokedAt)).toBe(true)
+      await expect(service.refresh(next?.refreshToken ?? '')).resolves.toBeNull()
     })
 
     it('token inconnu, expiré ou révoqué → null', async () => {
@@ -313,6 +307,31 @@ describe('SessionService', () => {
 
     it('token inconnu → false, sans erreur', async () => {
       await expect(service.logout('x'.repeat(43))).resolves.toBe(false)
+    })
+
+    it('avec un token écarté par une rotation, révoque quand même la famille', async () => {
+      const opened = await service.open(USER)
+      const orphan = await service.refresh(opened.refreshToken)
+      const kept = await service.refresh(opened.refreshToken)
+      const next = await service.refresh(kept?.refreshToken ?? '')
+
+      await expect(service.logout(orphan?.refreshToken ?? '')).resolves.toBe(true)
+
+      await expect(service.refresh(next?.refreshToken ?? '')).resolves.toBeNull()
+    })
+
+    it('avec un token déjà révoqué, révoque le reste de la famille', async () => {
+      const opened = await service.open(USER)
+      const refreshed = await service.refresh(opened.refreshToken)
+      const row = store.byToken(opened.refreshToken)
+
+      if (row) {
+        row.revokedAt = new Date()
+      }
+
+      await expect(service.logout(opened.refreshToken)).resolves.toBe(true)
+
+      await expect(service.refresh(refreshed?.refreshToken ?? '')).resolves.toBeNull()
     })
 
     it('deux fois → true puis false', async () => {

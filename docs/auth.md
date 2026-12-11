@@ -125,12 +125,14 @@ L'app Twitch est celle du projet ([console Twitch](https://dev.twitch.tv/console
 Un refresh token est opaque : 32 octets aléatoires en base64url (43 caractères). Il voyage dans un cookie `httpOnly` posé par la gateway et dure **30 jours**, renouvelés à chaque rotation. En base, seule son empreinte SHA-256 est stockée.
 
 - **Usage unique.** Chaque renouvellement marque le token utilisé (`used_at`) et en émet un nouveau, relié par `replaced_by_id`.
-- **Famille.** Les tokens issus d'une même connexion partagent un `family_id`. La déconnexion révoque toute la famille : le token présenté et tous ceux qui en descendent. Les autres connexions du compte (un autre appareil) ne sont pas touchées.
-- **Délai de grâce de 30 s.** Un token remplacé il y a moins de 30 s, dont le remplaçant n'a pas encore servi, reçoit un nouveau token au lieu d'être refusé. C'est le cas d'un F5 pendant un renouvellement (le navigateur abandonne la réponse et garde l'ancien cookie), de deux onglets, ou d'une gateway qui abandonne avant la réponse. Le token écarté (celui que le navigateur n'a pas gardé) est révoqué à la rotation suivante.
+- **Famille.** Les tokens issus d'une même connexion partagent un `family_id`. La déconnexion révoque toute la famille dès que le token présenté est connu, même s'il est déjà utilisé, écarté ou révoqué : se déconnecter avec un vieux cookie coupe aussi celui qui détient le dernier token. Les autres connexions du compte (un autre appareil) ne sont pas touchées.
+- **Délai de grâce de 30 s.** Un token remplacé il y a moins de 30 s, dont le remplaçant n'a pas encore servi, reçoit un nouveau token au lieu d'être refusé. C'est le cas d'un F5 pendant un renouvellement (le navigateur abandonne la réponse et garde l'ancien cookie), de deux onglets, ou d'une gateway qui abandonne avant la réponse. À la rotation suivante, les autres tokens encore actifs de la famille (ceux que le navigateur n'a pas gardés) sont écartés : marqués utilisés, sans remplaçant. Ils ne sont pas révoqués : en présenter un de nouveau compte comme une réutilisation.
 - **Réutilisation.** Un token déjà utilisé qui revient hors de ce délai est probablement volé : toute la famille est révoquée, le voleur comme l'utilisateur doivent se reconnecter. Un avertissement est journalisé, avec l'identifiant du compte et de la famille (jamais le token).
 - **Rôle actuel.** Chaque renouvellement relit le compte : l'access token suivant porte le rôle en base.
 
-Deux renouvellements simultanés du même token sont sérialisés par Postgres : la rotation réclame le token par une mise à jour conditionnelle (`used_at IS NULL AND revoked_at IS NULL`). Le second attend le premier, ne trouve plus rien à réclamer, relit le token et tombe dans le délai de grâce.
+Rotation, grâce et déconnexion d'une même famille sont sérialisées par Postgres : chacune se fait dans une transaction qui prend d'abord un verrou consultatif sur la famille (`pg_advisory_xact_lock`), puis relit le token et décide. Deux renouvellements simultanés du même token font donc une rotation, puis une grâce. Une grâce n'émet plus rien après une déconnexion ou après la rotation du remplaçant, et une déconnexion révoque aussi le token qu'un renouvellement concurrent vient d'émettre.
+
+Des renouvellements simultanés du même token (plusieurs onglets rouverts ensemble) laissent un token actif par requête jusqu'à la rotation suivante, qui écarte tous les autres. Les refuser déconnecterait l'utilisateur : la gateway efface le cookie dès qu'un renouvellement échoue.
 
 Limites connues :
 
@@ -225,7 +227,10 @@ pnpm dev
 
 ```sh
 pnpm test --project back                                # tests unitaires, sans réseau ni base
-pnpm --filter @hypeclip/user-service test:integration   # deux réplicas sur un vrai NATS (docker compose up -d --wait nats)
+pnpm --filter @hypeclip/user-service test:integration   # NATS et Postgres de docker-compose (pnpm stack), base migrée
 ```
 
-Le test d'intégration lance deux réplicas dans le même groupe de file et vérifie que chaque requête est traitée une seule fois.
+Les tests d'intégration demandent la stack locale, la base migrée (`prisma migrate deploy`), et lisent `DATABASE_URL` s'il est défini :
+
+- `users.integration.test.ts` lance deux réplicas dans le même groupe de file NATS et vérifie que chaque requête est traitée une seule fois ;
+- `session.integration.test.ts` rejoue sur Postgres le vol d'un refresh token (#59), une déconnexion concurrente d'une rotation et d'une grâce, et des renouvellements simultanés.
