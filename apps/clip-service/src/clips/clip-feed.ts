@@ -42,7 +42,10 @@ export class PrismaClipFeed implements ClipFeed {
         ...(channelLogin && { channelLogin }),
         // Même sens que le tri : les clips plus anciens, ou confirmés au même instant avec un
         // clipId plus petit. Sans cela, deux clips du même instant seraient sautés ou répétés.
+        // La borne `lte`, redondante avec le OR, sert de borne à l'index : Postgres n'en extrait pas
+        // d'un OR, et relirait sinon tous les clips plus récents que le curseur à chaque page.
         ...(after && {
+          confirmedAt: { lte: after.confirmedAt },
           OR: [
             { confirmedAt: { lt: after.confirmedAt } },
             { clipId: { lt: after.clipId }, confirmedAt: after.confirmedAt },

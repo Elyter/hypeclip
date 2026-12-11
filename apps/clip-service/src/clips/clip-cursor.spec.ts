@@ -14,6 +14,7 @@ describe('curseur du fil', () => {
     const cursor = encodeCursor({ clipId: 'a'.repeat(100), confirmedAt: new Date(8.64e15) })
 
     expect(clipCursorSchema.safeParse(cursor).success).toBe(true)
+    expect(decodeCursor(cursor)).not.toBeNull()
   })
 
   it.each(['', 'bm9wZQ', Buffer.from('12.a/b').toString('base64url')])(
