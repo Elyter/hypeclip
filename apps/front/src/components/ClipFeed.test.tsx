@@ -32,9 +32,11 @@ function renderAt(path: string, fetchMock: FetchMock) {
   return router
 }
 
-/** Les urls demandées à la gateway, dans l'ordre. */
+/** Les urls du fil demandées à la gateway, dans l'ordre (sans le renouvellement de session). */
 function requestedUrls(fetchMock: FetchMock): URL[] {
-  return fetchMock.mock.calls.map(([input]) => new URL(input as string))
+  return fetchMock.mock.calls
+    .map(([input]) => new URL(input as string))
+    .filter((url) => url.pathname === '/clips')
 }
 
 const loadMore = () => screen.getByRole('button', { name: 'Charger plus' })
