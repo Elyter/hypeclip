@@ -14,6 +14,8 @@ docker compose up -d --wait
 
 `--wait` rend la main quand tous les conteneurs sont sains. Au premier lancement, Postgres exécute `infra/postgres/init/` (schémas et rôles).
 
+Les profils `dev` et `demo` lancent `clip-service`, qui refuse de démarrer sans l'app Twitch du bot : remplir `TWITCH_BOT_CLIENT_ID`, `TWITCH_BOT_CLIENT_SECRET` et `TWITCH_BOT_REFRESH_TOKEN` dans `.env` ([clips.md](clips.md#configuration)), sinon `--wait` échoue sur `clip-service`.
+
 Trois façons de lancer, du plus léger au plus complet (raccourcis `pnpm` entre parenthèses) :
 
 ```sh
