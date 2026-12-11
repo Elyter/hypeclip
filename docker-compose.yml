@@ -205,14 +205,41 @@ services:
       timeout: 3s
       retries: 10
 
+  # Applique les migrations Prisma du schéma clip puis s'arrête, comme user-service-migrate.
+  clip-service-migrate:
+    profiles: [dev, demo]
+    build: { context: ., target: build, args: { APP: clip-service } }
+    working_dir: /repo/apps/clip-service
+    command: [./node_modules/.bin/prisma, migrate, deploy]
+    environment:
+      DATABASE_URL: postgresql://clip_svc:${CLIP_DB_PASSWORD}@postgres:5432/${POSTGRES_DB:-hypeclip}?schema=clip
+      PRISMA_HIDE_UPDATE_MESSAGE: 'true'
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   clip-service:
     <<: *app
     build: { context: ., args: { APP: clip-service } }
     environment:
       CLIP_SERVICE_PORT: 3040
-      DATABASE_URL: postgresql://clip_svc:${CLIP_DB_PASSWORD}@postgres:5432/${POSTGRES_DB:-hypeclip}
+      DATABASE_URL: postgresql://clip_svc:${CLIP_DB_PASSWORD}@postgres:5432/${POSTGRES_DB:-hypeclip}?schema=clip
       NATS_URL: *nats-url
       REDIS_URL: *redis-url
+      # App Twitch du bot qui crée les clips (US7, docs/clips.md). Distincte de l'app de connexion,
+      # dont le secret reste dans user-service. Sans ces variables, clip-service refuse de démarrer.
+      TWITCH_BOT_CLIENT_ID: ${TWITCH_BOT_CLIENT_ID:-}
+      TWITCH_BOT_CLIENT_SECRET: ${TWITCH_BOT_CLIENT_SECRET:-}
+      TWITCH_BOT_REFRESH_TOKEN: ${TWITCH_BOT_REFRESH_TOKEN:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      nats:
+        condition: service_healthy
+      clip-service-migrate:
+        condition: service_completed_successfully
     healthcheck:
       test: [CMD, wget, -qO-, http://127.0.0.1:3040/health]
       interval: 10s
