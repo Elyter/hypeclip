@@ -9,6 +9,7 @@
 | `ingestion.md`    | Écoute du chat : une instance par chaîne, baux      | William     |
 | `detection.md`    | Détection des moments forts : seuils, cooldown      | William     |
 | `queues.md`       | Queues BullMQ et leur justification                 | Raph        |
+| `clips.md`        | `clip-service` : création et confirmation des clips | Raph        |
 | `auth.md`         | `user-service` : authentification, rôles, JWT       | Eliott      |
 | `front.md`        | Front : organisation, routes, maquettes             | César       |
 | `gateway.md`      | Routage, Swagger, rate limiting                     | César       |

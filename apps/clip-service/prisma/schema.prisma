@@ -1,0 +1,51 @@
+// Schéma Postgres `clip`, propriété exclusive de clip-service (rôle clip_svc).
+// Après une modification : `pnpm --filter @hypeclip/clip-service exec prisma migrate dev --name <nom>`
+// (docs/clips.md).
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "cjs"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+/// Où en est le clip d'un moment (US7).
+enum ClipStatus {
+  /// Moment reçu, clip pas encore créé ou pas encore confirmé par Twitch.
+  pending
+  /// Clip créé et confirmé : il apparaît dans le fil.
+  confirmed
+  /// Échec (Twitch injoignable, clip non confirmé en 60 s...), raison dans `reason`.
+  failed
+  /// Twitch a refusé le clip (clips désactivés sur la chaîne) : pas de nouvel essai.
+  skipped
+
+  @@map("clip_status")
+}
+
+/// Le clip d'un moment fort, un par moment.
+model Clip {
+  /// Identifiant du moment (`moment.detected`) : un moment ne donne jamais deux clips.
+  momentId     String     @id @map("moment_id") @db.Uuid
+  channelId    String     @map("channel_id")
+  channelLogin String     @map("channel_login")
+  detectedAt   DateTime   @map("detected_at") @db.Timestamptz(3)
+  status       ClipStatus @default(pending)
+  /// Identifiant Twitch, enregistré dès la création : un job rejoué ne recrée pas de clip.
+  clipId       String?    @unique @map("clip_id")
+  /// Début de la création chez Twitch : la confirmation doit arriver dans les 60 s qui suivent.
+  requestedAt  DateTime?  @map("requested_at") @db.Timestamptz(3)
+  url          String?
+  confirmedAt  DateTime?  @map("confirmed_at") @db.Timestamptz(3)
+  reason       String?
+  createdAt    DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  // Fil des clips (clip.list) : les confirmés du plus récent au plus ancien, global ou par chaîne.
+  @@index([status, confirmedAt(sort: Desc), clipId(sort: Desc)])
+  @@index([channelLogin, status, confirmedAt(sort: Desc), clipId(sort: Desc)])
+  @@map("clips")
+}
