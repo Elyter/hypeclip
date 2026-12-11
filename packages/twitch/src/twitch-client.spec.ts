@@ -344,6 +344,48 @@ describe('TwitchClient.getClip', () => {
   })
 })
 
+describe('TwitchClient.getUserByLogin', () => {
+  const USER = { display_name: 'Some_Streamer', id: '12345678', login: 'some_streamer' }
+
+  it('renvoie le compte du login', async () => {
+    const { client, helixCalls } = setup({ helix: [json(200, { data: [USER] })] })
+
+    await expect(client.getUserByLogin('some_streamer')).resolves.toEqual({
+      displayName: 'Some_Streamer',
+      id: '12345678',
+      login: 'some_streamer',
+    })
+    expect(helixCalls[0]?.url).toBe('https://api.twitch.tv/helix/users?login=some_streamer')
+    expect(helixCalls[0]?.init?.method).toBe('GET')
+  })
+
+  it('renvoie null si aucun compte ne porte ce login', async () => {
+    const { client } = setup({ helix: [json(200, { data: [] })] })
+
+    await expect(client.getUserByLogin('nobody_here')).resolves.toBeNull()
+  })
+
+  it.each([['Some_Streamer'], ['some&id=1'], [''], ['a'.repeat(26)]])(
+    'refuse le login %j sans appeler Twitch',
+    async (login) => {
+      const { client, helixCalls, tokenCalls } = setup()
+
+      await expect(client.getUserByLogin(login)).rejects.toThrow(TwitchInputError)
+      expect([...helixCalls, ...tokenCalls]).toHaveLength(0)
+    },
+  )
+
+  it.each([
+    ['sans identifiant', { ...USER, id: undefined }],
+    ['avec un identifiant non numérique', { ...USER, id: 'abc' }],
+    ['sans nom affiché', { ...USER, display_name: '' }],
+  ])('lève une 502 sur un compte %s', async (_label, user) => {
+    const { client } = setup({ helix: [json(200, { data: [user] })] })
+
+    await expect(client.getUserByLogin('some_streamer')).rejects.toMatchObject({ status: 502 })
+  })
+})
+
 describe('TwitchClient', () => {
   it('refuse de démarrer sans identifiants', () => {
     expect(() => new TwitchClient({ clientId: '', clientSecret: 'x', refreshToken: 'y' })).toThrow(
