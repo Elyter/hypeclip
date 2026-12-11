@@ -53,6 +53,12 @@ describe('rankTrending', () => {
     expect(rankTrending(clips, NOW, 10).map((c) => c.clipId)).toEqual(['Newer', 'Older', 'Down'])
   })
 
+  it('classe les clips mal notés par score, sans que l’âge inverse l’ordre', () => {
+    const clips = [clip('Slightly', 1, -1), clip('VeryOld', 146, -20)]
+
+    expect(rankTrending(clips, NOW, 10).map((c) => c.clipId)).toEqual(['Slightly', 'VeryOld'])
+  })
+
   it('renvoie au plus `limit` clips', () => {
     const clips = [clip('A', 1, 3), clip('B', 1, 2), clip('C', 1, 1)]
 

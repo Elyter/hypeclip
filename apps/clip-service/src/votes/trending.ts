@@ -30,8 +30,16 @@ export function rankTrending<T extends Clip & { score: number }>(
  * Poids d'un clip dans la tendance : ses votes divisés par (âge en heures + 2)^1.5. Un clip
  * récent passe devant un clip ancien qui a plus de votes, puis retombe en vieillissant. Le
  * décalage de 2 h évite qu'un clip d'une minute avec un seul vote écrase tous les autres.
+ *
+ * Un score négatif n'est pas divisé par l'âge, qui en inverserait le sens (un vieux clip très mal
+ * noté passerait devant un clip récent un peu mal noté) : ces clips restent sous les autres,
+ * classés par score.
  */
 export function trendWeight(score: number, ageMs: number): number {
+  if (score < 0) {
+    return score
+  }
+
   const ageHours = Math.max(0, ageMs) / 3_600_000
 
   return score / (ageHours + AGE_OFFSET_HOURS) ** GRAVITY

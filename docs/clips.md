@@ -31,7 +31,7 @@ Limites connues :
 Un utilisateur connecté vote +1 ou -1 sur un clip (US14). La gateway prend son identifiant dans le JWT et appelle `clip.vote` ([nats.md](nats.md)).
 
 - **Un vote par clip** : la clé de `clip_votes` est `(clip_id, user_id)`. Revoter remplace le vote précédent, sans en ajouter un. La réponse donne la somme des votes du clip, `null` si aucun clip confirmé n'a cet identifiant.
-- **Tendance** : parmi les 1000 clips les plus récents confirmés dans les 7 derniers jours, le classement suit `votes / (âge en heures + 2)^1.5`. Un clip récent passe devant un clip plus ancien un peu mieux noté, puis descend en vieillissant. Les 2 h ajoutées à l'âge évitent qu'un clip d'une minute avec un seul vote passe devant tous les autres. À égalité, le plus récent passe d'abord.
+- **Tendance** : parmi les 1000 clips les plus récents confirmés dans les 7 derniers jours, le classement suit `votes / (âge en heures + 2)^1.5`. Un clip récent passe devant un clip plus ancien un peu mieux noté, puis descend en vieillissant. Les 2 h ajoutées à l'âge évitent qu'un clip d'une minute avec un seul vote passe devant tous les autres. À égalité, le plus récent passe d'abord. Un clip au score négatif n'est pas divisé par son âge (sinon un vieux clip très mal noté remonterait) : ces clips restent en bas, du moins mal noté au plus mal noté.
 - Le calcul est fait en TypeScript (`src/votes/trending.ts`), à partir de deux requêtes Prisma : les clips récents, puis la somme des votes par clip.
 
 ## Déroulé de la création

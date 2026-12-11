@@ -34,6 +34,8 @@ export class VotesController {
   async vote(@Payload() data: unknown): Promise<ResponsePayload<'clip.vote'>> {
     const { clipId, userId, value } = parseRpcRequest(requestSubjects.clipVote, data)
 
-    return { score: await this.votes.vote(clipId, userId, value) }
+    return parseResponse(requestSubjects.clipVote, {
+      score: await this.votes.vote(clipId, userId, value),
+    })
   }
 }
