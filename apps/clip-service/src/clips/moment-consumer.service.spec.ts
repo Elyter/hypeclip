@@ -6,7 +6,7 @@ import type { RedisService } from '../redis/redis.service'
 import type { ClipQueueService } from './clip-queue.service'
 import type { ClipStore } from './clip-store'
 
-import { MomentConsumerService } from './moment-consumer.service'
+import { MomentConsumerService, RESUME_LIMIT } from './moment-consumer.service'
 
 const MOMENT: MomentDetected = {
   baselineRate: 2,
@@ -19,10 +19,13 @@ const MOMENT: MomentDetected = {
 
 function setup() {
   const store = {
+    cancelCreation: vi.fn(),
     find: vi.fn(),
     markConfirmed: vi.fn(),
     markFailed: vi.fn(),
     markRequested: vi.fn(),
+    pendingMomentIds: vi.fn<ClipStore['pendingMomentIds']>(() => Promise.resolve([])),
+    reserveCreation: vi.fn(),
     savePending: vi.fn<ClipStore['savePending']>(() => Promise.resolve()),
   }
   const queue = { enqueue: vi.fn<ClipQueueService['enqueue']>(() => Promise.resolve()) }
@@ -60,6 +63,24 @@ describe('MomentConsumerService', () => {
     store.savePending.mockRejectedValueOnce(new Error('Postgres injoignable'))
 
     await expect(consumer.process(encodeEvent('moment.detected', MOMENT))).resolves.toBeUndefined()
+    expect(queue.enqueue).not.toHaveBeenCalled()
+  })
+
+  it('remet en file les moments pending au démarrage', async () => {
+    const { consumer, queue, store } = setup()
+    store.pendingMomentIds.mockResolvedValueOnce(['m1', 'm2'])
+
+    await consumer.resumePending()
+
+    expect(store.pendingMomentIds).toHaveBeenCalledWith(RESUME_LIMIT)
+    expect(queue.enqueue.mock.calls).toEqual([['m1'], ['m2']])
+  })
+
+  it('démarre quand même si la reprise des moments pending échoue', async () => {
+    const { consumer, queue, store } = setup()
+    store.pendingMomentIds.mockRejectedValueOnce(new Error('Postgres injoignable'))
+
+    await expect(consumer.resumePending()).resolves.toBeUndefined()
     expect(queue.enqueue).not.toHaveBeenCalled()
   })
 })

@@ -11,7 +11,8 @@ async function bootstrap() {
   // Application hybride : requêtes NATS (clip.list) par le transport Nest, HTTP pour /health.
   // Les événements (moment.detected, clip.*) passent par NatsService, en JSON brut.
   app.connectMicroservice(natsOptions(config.natsUrl), { inheritAppConfig: true })
-  // SIGTERM (docker compose stop) : finit les jobs en cours, puis ferme NATS, Redis et Postgres.
+  // SIGTERM (docker compose stop) : plus de nouveau moment, fin des jobs en cours (10 s avant le
+  // SIGKILL de Compose), puis fermeture de NATS, Redis et Postgres.
   app.enableShutdownHooks()
 
   await app.startAllMicroservices()
