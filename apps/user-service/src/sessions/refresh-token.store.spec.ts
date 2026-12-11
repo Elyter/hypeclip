@@ -1,12 +1,13 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { type PrismaService } from '../prisma/prisma.service'
+import { REFRESH_TOKEN_TTL_MS } from './refresh-token'
 import { RefreshTokenStore, type StoredRefreshToken } from './refresh-token.store'
 
 const NOW = new Date('2026-12-07T12:00:00.000Z')
 const LATER = new Date('2027-01-06T12:00:00.000Z')
 
-const OLD: StoredRefreshToken = {
+const PRESENTED: StoredRefreshToken = {
   expiresAt: LATER,
   familyId: '019af0c2-0000-7000-8000-00000000fa01',
   id: '019af0c2-0000-7000-8000-000000000001',
@@ -15,93 +16,165 @@ const OLD: StoredRefreshToken = {
   usedAt: null,
   userId: '019af0c2-6b1e-7c3a-9d4e-0123456789ab',
 }
-const CREATED: StoredRefreshToken = { ...OLD, id: '019af0c2-0000-7000-8000-000000000002' }
+const ISSUED: StoredRefreshToken = { ...PRESENTED, id: '019af0c2-0000-7000-8000-000000000002' }
 
-/** Faux Prisma : `$transaction(fn)` appelle `fn` avec le même client. */
-function setup(claimed: number) {
+/**
+ * Faux Prisma : `$transaction(fn)` appelle `fn` avec le même client. `findUnique` rend les lignes
+ * de `rows` par empreinte ou par id.
+ */
+function setup(rows: Record<string, StoredRefreshToken> = {}) {
+  const calls: string[] = []
   const refreshToken = {
-    create: vi.fn(() => Promise.resolve(CREATED)),
-    update: vi.fn(() => Promise.resolve(OLD)),
-    updateMany: vi.fn(() => Promise.resolve({ count: claimed })),
+    create: vi.fn(() => Promise.resolve(ISSUED)),
+    findUnique: vi.fn(({ where }: { where: { id?: string; tokenHash?: string } }) => {
+      calls.push('findUnique')
+      const row = where.tokenHash
+        ? rows[where.tokenHash]
+        : Object.values(rows).find(({ id }) => id === where.id)
+
+      return Promise.resolve(row ?? null)
+    }),
+    update: vi.fn(() => Promise.resolve(PRESENTED)),
+    updateMany: vi.fn(() => Promise.resolve({ count: 2 })),
   }
+  const $executeRaw = vi.fn((strings: TemplateStringsArray, ...values: unknown[]) => {
+    calls.push(`lock ${strings.join('?')} ${JSON.stringify(values)}`)
+
+    return Promise.resolve(1)
+  })
   const prisma = {
-    $transaction: vi.fn((fn: (tx: unknown) => Promise<unknown>) => fn({ refreshToken })),
+    $transaction: vi.fn((fn: (tx: unknown) => Promise<unknown>) =>
+      fn({ $executeRaw, refreshToken }),
+    ),
     refreshToken,
   }
 
-  return { refreshToken, store: new RefreshTokenStore(prisma as unknown as PrismaService) }
+  return {
+    $executeRaw,
+    calls,
+    refreshToken,
+    store: new RefreshTokenStore(prisma as unknown as PrismaService),
+  }
 }
 
-describe('RefreshTokenStore.rotate', () => {
-  it('renvoie null sans rien créer quand aucun token n’est réclamé', async () => {
-    const { refreshToken, store } = setup(0)
+beforeEach(() => {
+  vi.useFakeTimers({ now: NOW })
+})
 
-    await expect(store.rotate(OLD, { expiresAt: LATER, tokenHash: 'h2' }, NOW)).resolves.toBeNull()
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+describe('RefreshTokenStore.renew', () => {
+  it('token inconnu → invalid, sans verrou ni écriture', async () => {
+    const { $executeRaw, refreshToken, store } = setup()
+
+    await expect(store.renew('h1', 'h2')).resolves.toEqual({ decision: 'invalid' })
+    expect($executeRaw).not.toHaveBeenCalled()
     expect(refreshToken.create).not.toHaveBeenCalled()
-    expect(refreshToken.update).not.toHaveBeenCalled()
   })
 
-  it('réclame le token seulement s’il est encore actif', async () => {
-    const { refreshToken, store } = setup(1)
+  it('verrouille la famille, puis relit le token : la décision se prend sous le verrou', async () => {
+    const { calls, store } = setup({ h1: PRESENTED })
 
-    await store.rotate(OLD, { expiresAt: LATER, tokenHash: 'h2' }, NOW)
+    await store.renew('h1', 'h2')
 
-    expect(refreshToken.updateMany).toHaveBeenNthCalledWith(1, {
-      data: { usedAt: NOW },
-      where: { expiresAt: { gt: NOW }, id: OLD.id, revokedAt: null, usedAt: null },
-    })
+    expect(calls[0]).toBe('findUnique')
+    expect(calls[1]).toMatch(/pg_advisory_xact_lock/)
+    expect(calls[1]).toContain(PRESENTED.familyId)
+    expect(calls[2]).toBe('findUnique')
   })
 
-  it('crée le remplaçant dans la famille, le relie, et écarte les autres tokens actifs', async () => {
-    const { refreshToken, store } = setup(1)
+  it('rotation : émet le remplaçant, marque le token utilisé et écarte les autres sans les révoquer', async () => {
+    const { refreshToken, store } = setup({ h1: PRESENTED })
 
-    await expect(store.rotate(OLD, { expiresAt: LATER, tokenHash: 'h2' }, NOW)).resolves.toEqual(
-      CREATED,
-    )
+    await expect(store.renew('h1', 'h2')).resolves.toEqual({ decision: 'rotate', issued: ISSUED })
 
     expect(refreshToken.create).toHaveBeenCalledWith(
       expect.objectContaining({
-        data: { expiresAt: LATER, familyId: OLD.familyId, tokenHash: 'h2', userId: OLD.userId },
+        data: {
+          expiresAt: new Date(NOW.getTime() + REFRESH_TOKEN_TTL_MS),
+          familyId: PRESENTED.familyId,
+          tokenHash: 'h2',
+          userId: PRESENTED.userId,
+        },
       }),
     )
     expect(refreshToken.update).toHaveBeenCalledWith({
-      data: { replacedById: CREATED.id },
-      where: { id: OLD.id },
+      data: { replacedById: ISSUED.id, usedAt: NOW },
+      where: { id: PRESENTED.id },
     })
-    expect(refreshToken.updateMany).toHaveBeenNthCalledWith(2, {
-      data: { revokedAt: NOW },
+    expect(refreshToken.updateMany).toHaveBeenCalledWith({
+      data: { usedAt: NOW },
       where: {
-        familyId: OLD.familyId,
-        id: { not: CREATED.id },
+        familyId: PRESENTED.familyId,
+        id: { not: ISSUED.id },
         revokedAt: null,
         usedAt: null,
       },
     })
   })
-})
 
-describe('RefreshTokenStore.revokeFamily', () => {
-  it('ne touche que les lignes non révoquées de la famille', async () => {
-    const { refreshToken, store } = setup(3)
+  it('grâce : émet un token dans la famille sans toucher aux autres', async () => {
+    const used = { ...PRESENTED, replacedById: ISSUED.id, usedAt: new Date(NOW.getTime() - 1000) }
+    const { refreshToken, store } = setup({ h1: used, h9: ISSUED })
 
-    await expect(store.revokeFamily(OLD.familyId, NOW)).resolves.toBe(3)
+    await expect(store.renew('h1', 'h2')).resolves.toEqual({ decision: 'grace', issued: ISSUED })
+
+    expect(refreshToken.create).toHaveBeenCalledOnce()
+    expect(refreshToken.update).not.toHaveBeenCalled()
+    expect(refreshToken.updateMany).not.toHaveBeenCalled()
+  })
+
+  it('réutilisation : révoque la famille sans rien émettre', async () => {
+    const orphan = { ...PRESENTED, usedAt: new Date(NOW.getTime() - 1000) }
+    const { refreshToken, store } = setup({ h1: orphan })
+
+    await expect(store.renew('h1', 'h2')).resolves.toEqual({
+      decision: 'reuse',
+      presented: orphan,
+    })
+
+    expect(refreshToken.create).not.toHaveBeenCalled()
     expect(refreshToken.updateMany).toHaveBeenCalledWith({
       data: { revokedAt: NOW },
-      where: { familyId: OLD.familyId, revokedAt: null },
+      where: { familyId: PRESENTED.familyId, revokedAt: null },
     })
+  })
+})
+
+describe('RefreshTokenStore.revokeFamilyOf', () => {
+  it('verrouille la famille, puis révoque ses lignes non révoquées, même si le token l’est', async () => {
+    const revoked = { ...PRESENTED, revokedAt: NOW }
+    const { calls, refreshToken, store } = setup({ h1: revoked })
+
+    await expect(store.revokeFamilyOf('h1')).resolves.toBe(2)
+
+    expect(calls[1]).toMatch(/pg_advisory_xact_lock/)
+    expect(refreshToken.updateMany).toHaveBeenCalledWith({
+      data: { revokedAt: NOW },
+      where: { familyId: PRESENTED.familyId, revokedAt: null },
+    })
+  })
+
+  it('token inconnu → 0, sans écriture', async () => {
+    const { refreshToken, store } = setup()
+
+    await expect(store.revokeFamilyOf('h1')).resolves.toBe(0)
+    expect(refreshToken.updateMany).not.toHaveBeenCalled()
   })
 })
 
 describe('RefreshTokenStore : lectures', () => {
   it('ne renvoie jamais l’empreinte stockée', async () => {
-    const findUnique = vi.fn(() => Promise.resolve(OLD))
-    const store = new RefreshTokenStore({
-      refreshToken: { findUnique },
-    } as unknown as PrismaService)
+    const { refreshToken, store } = setup({ h1: PRESENTED })
 
-    await store.findByHash('h1')
+    await store.renew('h1', 'h2')
 
-    const [query] = findUnique.mock.calls[0] as unknown as [{ select: Record<string, boolean> }]
-    expect(query.select).not.toHaveProperty('tokenHash')
+    for (const [query] of refreshToken.findUnique.mock.calls as unknown as [
+      { select: Record<string, boolean> },
+    ][]) {
+      expect(query.select).not.toHaveProperty('tokenHash')
+    }
   })
 })

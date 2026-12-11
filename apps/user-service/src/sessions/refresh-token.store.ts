@@ -1,6 +1,8 @@
 import { Injectable } from '@nestjs/common'
 
+import { type Prisma } from '../generated/prisma/client'
 import { PrismaService } from '../prisma/prisma.service'
+import { decideRefresh, REFRESH_TOKEN_TTL_MS } from './refresh-token'
 
 /** Un refresh token tel que le stockage le rend : jamais son empreinte. */
 export interface StoredRefreshToken {
@@ -23,6 +25,26 @@ const SELECT = {
   userId: true,
 } as const
 
+/**
+ * Espace des verrous consultatifs de user-service (« hc » en ASCII), pour ne pas croiser ceux d'un
+ * autre outil sur la même base. Le second entier est l'empreinte de la famille.
+ */
+const FAMILY_LOCK_NAMESPACE = 0x68_63
+
+/**
+ * Issue d'un renouvellement :
+ *
+ * - `rotate` ou `grace` : `issued` est le token émis ;
+ * - `reuse` : `presented`, le token réutilisé, dont la famille vient d'être révoquée ;
+ * - `invalid` : token inconnu, expiré ou révoqué.
+ */
+export type Renewal =
+  | { decision: 'grace' | 'rotate'; issued: StoredRefreshToken }
+  | { decision: 'invalid' }
+  | { decision: 'reuse'; presented: StoredRefreshToken }
+
+type Tx = Prisma.TransactionClient
+
 /** Table `refresh_tokens` du schéma identity. */
 @Injectable()
 export class RefreshTokenStore {
@@ -37,67 +59,103 @@ export class RefreshTokenStore {
     return this.prisma.refreshToken.create({ data, select: SELECT })
   }
 
-  findByHash(tokenHash: string): Promise<null | StoredRefreshToken> {
-    return this.prisma.refreshToken.findUnique({ select: SELECT, where: { tokenHash } })
-  }
-
-  findById(id: string): Promise<null | StoredRefreshToken> {
-    return this.prisma.refreshToken.findUnique({ select: SELECT, where: { id } })
-  }
-
-  /** Révoque toutes les lignes encore non révoquées d'une famille. Renvoie leur nombre. */
-  async revokeFamily(familyId: string, now: Date): Promise<number> {
-    const { count } = await this.prisma.refreshToken.updateMany({
-      data: { revokedAt: now },
-      where: { familyId, revokedAt: null },
-    })
-
-    return count
-  }
-
   /**
-   * Remplace `old` par un nouveau token, dans une transaction :
+   * Renouvelle le token d'empreinte `tokenHash` ; le token émis aura l'empreinte `nextTokenHash`.
    *
-   * 1. réclame `old` par une mise à jour conditionnelle (encore actif) : de deux rotations
-   *    simultanées, Postgres fait attendre la seconde, qui ne trouve alors plus de ligne à réclamer ;
-   * 2. crée le remplaçant dans la même famille et le relie à `old` (`replacedById`) ;
-   * 3. écarte les autres tokens actifs de la famille (orphelins d'un délai de grâce) : après une
-   *    rotation, la famille n'a plus qu'un token actif.
+   * Tout se passe dans une transaction, sous le verrou de la famille : rotation, grâce et
+   * déconnexion d'une même famille passent l'une après l'autre, et chacune relit l'état laissé par
+   * la précédente. Une grâce ne peut donc plus émettre de token après une déconnexion, ni après la
+   * rotation du remplaçant.
    *
-   * Renvoie `null`, sans rien écrire, si `old` a été réclamé par un autre renouvellement.
+   * À la rotation, les autres tokens actifs de la famille (orphelins d'une grâce) sont écartés :
+   * marqués utilisés, sans remplaçant. Ils ne renouvellent plus, et les présenter de nouveau est une
+   * réutilisation qui révoque la famille.
    */
-  rotate(
-    old: StoredRefreshToken,
-    next: { expiresAt: Date; tokenHash: string },
-    now: Date,
-  ): Promise<null | StoredRefreshToken> {
-    return this.prisma.$transaction(async (tx) => {
-      const claimed = await tx.refreshToken.updateMany({
-        data: { usedAt: now },
-        where: { expiresAt: { gt: now }, id: old.id, revokedAt: null, usedAt: null },
-      })
+  renew(tokenHash: string, nextTokenHash: string): Promise<Renewal> {
+    return this.prisma.$transaction(async (tx): Promise<Renewal> => {
+      const token = await this.lockFamilyOf(tx, tokenHash)
+      const successor = token?.replacedById
+        ? await tx.refreshToken.findUnique({ select: SELECT, where: { id: token.replacedById } })
+        : null
+      const now = new Date()
+      const decision = decideRefresh(token, successor, now)
 
-      if (claimed.count === 0) {
-        return null
+      if (!token || decision === 'invalid') {
+        return { decision: 'invalid' }
       }
 
-      const created = await tx.refreshToken.create({
+      if (decision === 'reuse') {
+        await revokeFamily(tx, token.familyId, now)
+
+        return { decision, presented: token }
+      }
+
+      const issued = await tx.refreshToken.create({
         data: {
-          expiresAt: next.expiresAt,
-          familyId: old.familyId,
-          tokenHash: next.tokenHash,
-          userId: old.userId,
+          expiresAt: new Date(now.getTime() + REFRESH_TOKEN_TTL_MS),
+          familyId: token.familyId,
+          tokenHash: nextTokenHash,
+          userId: token.userId,
         },
         select: SELECT,
       })
 
-      await tx.refreshToken.update({ data: { replacedById: created.id }, where: { id: old.id } })
-      await tx.refreshToken.updateMany({
-        data: { revokedAt: now },
-        where: { familyId: old.familyId, id: { not: created.id }, revokedAt: null, usedAt: null },
-      })
+      if (decision === 'rotate') {
+        await tx.refreshToken.update({
+          data: { replacedById: issued.id, usedAt: now },
+          where: { id: token.id },
+        })
+        await tx.refreshToken.updateMany({
+          data: { usedAt: now },
+          where: {
+            familyId: token.familyId,
+            id: { not: issued.id },
+            revokedAt: null,
+            usedAt: null,
+          },
+        })
+      }
 
-      return created
+      return { decision, issued }
     })
   }
+
+  /**
+   * Révoque la famille du token d'empreinte `tokenHash`, même si ce token est déjà utilisé ou
+   * révoqué : il suffit qu'il soit connu. Sous le verrou de la famille, pour qu'un renouvellement
+   * concurrent ne recrée pas de token actif après la révocation. Renvoie le nombre de tokens révoqués.
+   */
+  revokeFamilyOf(tokenHash: string): Promise<number> {
+    return this.prisma.$transaction(async (tx) => {
+      const token = await this.lockFamilyOf(tx, tokenHash)
+
+      return token ? revokeFamily(tx, token.familyId, new Date()) : 0
+    })
+  }
+
+  /**
+   * Prend le verrou de la famille du token jusqu'à la fin de la transaction, puis relit le token. La
+   * famille d'un token ne change jamais : la lire avant le verrou ne pose pas de problème.
+   */
+  private async lockFamilyOf(tx: Tx, tokenHash: string): Promise<null | StoredRefreshToken> {
+    const found = await tx.refreshToken.findUnique({ select: SELECT, where: { tokenHash } })
+
+    if (!found) {
+      return null
+    }
+
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(${FAMILY_LOCK_NAMESPACE}::int, hashtext(${found.familyId}))`
+
+    return tx.refreshToken.findUnique({ select: SELECT, where: { tokenHash } })
+  }
+}
+
+/** Révoque toutes les lignes encore non révoquées d'une famille. Renvoie leur nombre. */
+async function revokeFamily(tx: Tx, familyId: string, now: Date): Promise<number> {
+  const { count } = await tx.refreshToken.updateMany({
+    data: { revokedAt: now },
+    where: { familyId, revokedAt: null },
+  })
+
+  return count
 }
