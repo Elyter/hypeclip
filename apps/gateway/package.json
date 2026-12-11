@@ -28,6 +28,7 @@
     "@hypeclip/tsconfig": "workspace:*",
     "@nestjs/cli": "^12.0.15",
     "@nestjs/testing": "^12.6.3",
+    "@types/express": "^5.0.6",
     "@types/node": "^22",
     "eslint": "^9.39.5",
     "typescript": "~6.0.3",
