@@ -195,6 +195,20 @@ describe('channel.list', () => {
     })
   })
 
+  it('tronque à la limite une liste dépassée par des ajouts simultanés', async () => {
+    const channels = Array.from({ length: WATCHED_CHANNELS_MAX + 1 }, (_, index) => ({
+      ...CHANNEL,
+      channelId: String(index + 1),
+      channelLogin: `streamer_${String(index + 1).padStart(3, '0')}`,
+    }))
+    const { areLive, controller } = setup({ channels })
+
+    const { channels: listed } = await controller.list({})
+
+    expect(listed).toHaveLength(WATCHED_CHANNELS_MAX)
+    expect(areLive.mock.calls[0]?.[0]).toHaveLength(WATCHED_CHANNELS_MAX)
+  })
+
   it('renvoie une liste vide', async () => {
     const { areLive, controller } = setup()
 

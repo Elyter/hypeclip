@@ -5,7 +5,7 @@ import {
   WATCHED_CHANNELS_MAX,
 } from '@hypeclip/contracts'
 import { TwitchClient } from '@hypeclip/twitch'
-import { Controller, Inject } from '@nestjs/common'
+import { Controller, Inject, Logger } from '@nestjs/common'
 import { MessagePattern, Payload } from '@nestjs/microservices'
 
 import { parseRpcRequest } from '../rpc'
@@ -20,6 +20,8 @@ export type TwitchUsers = Pick<TwitchClient, 'getUserByLogin'>
  */
 @Controller()
 export class ChannelsController {
+  private readonly logger = new Logger(ChannelsController.name)
+
   constructor(
     @Inject(CHANNEL_STORE) private readonly store: ChannelStore,
     @Inject(LIVE_CHANNELS) private readonly live: LiveChannels,
@@ -38,15 +40,17 @@ export class ChannelsController {
       })
     }
 
+    // Compte puis ajout, sans transaction : deux ajouts simultanés à 499 donnent 501 chaînes. Action
+    // d'admin, donc accepté ; `list` le signale dans les logs.
     if ((await this.store.count()) >= WATCHED_CHANNELS_MAX) {
-      return { status: 'limit-reached' }
+      return parseResponse(requestSubjects.channelAdd, { status: 'limit-reached' })
     }
 
     // L'identifiant et le nom affiché viennent de Twitch : un login inconnu n'est pas enregistré.
     const user = await this.twitch.getUserByLogin(channelLogin)
 
     if (!user) {
-      return { status: 'not-found' }
+      return parseResponse(requestSubjects.channelAdd, { status: 'not-found' })
     }
 
     const { channel, created } = await this.store.add({
@@ -64,7 +68,16 @@ export class ChannelsController {
   @MessagePattern(requestSubjects.channelList)
   async list(@Payload() data: unknown): Promise<ResponsePayload<'channel.list'>> {
     parseRpcRequest(requestSubjects.channelList, data)
-    const channels = await this.store.list(WATCHED_CHANNELS_MAX)
+    // Une de plus que la limite, pour voir un dépassement (ajouts simultanés) au lieu de taire la
+    // dernière chaîne, qui ne serait alors jamais écoutée.
+    const channels = await this.store.list(WATCHED_CHANNELS_MAX + 1)
+
+    if (channels.length > WATCHED_CHANNELS_MAX) {
+      this.logger.warn(
+        `Plus de ${WATCHED_CHANNELS_MAX} chaînes surveillées : la liste est tronquée`,
+      )
+      channels.length = WATCHED_CHANNELS_MAX
+    }
     const live = await this.live.areLive(channels.map((channel) => channel.channelId))
 
     return parseResponse(requestSubjects.channelList, {
@@ -77,6 +90,8 @@ export class ChannelsController {
   async remove(@Payload() data: unknown): Promise<ResponsePayload<'channel.remove'>> {
     const { channelId } = parseRpcRequest(requestSubjects.channelRemove, data)
 
-    return { removed: await this.store.remove(channelId) }
+    return parseResponse(requestSubjects.channelRemove, {
+      removed: await this.store.remove(channelId),
+    })
   }
 }

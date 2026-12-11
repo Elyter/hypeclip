@@ -21,6 +21,11 @@ La page d'administration ajoute, liste et retire les chaînes surveillées (US3)
 - **Retrait** : la ligne est supprimée. `clip-service` ne touche pas à Redis : la chaîne n'est plus écoutée au prochain rafraîchissement de `cache:channels:watched`, 60 s au plus ([redis.md](redis.md)). Ses clips restent dans le fil.
 - **Erreurs** : une requête hors contrat reçoit `INVALID_REQUEST`. Une panne de Twitch pendant un ajout remonte en erreur RPC, sans rien enregistrer.
 
+Limites connues :
+
+- **Login réattribué.** Le login enregistré n'est pas mis à jour. Si une chaîne surveillée change de login sur Twitch et qu'un autre compte reprend l'ancien, ajouter ce login répond `already-watched` avec l'ancienne chaîne, et ajouter le nouveau login répond `already-watched` avec le login périmé. Contournement : retirer la chaîne puis l'ajouter de nouveau. Correctif prévu : mettre à jour login et nom affiché quand Twitch renvoie un identifiant déjà connu.
+- **Limite de 500 en concurrence.** Le compte et l'ajout ne sont pas atomiques : deux ajouts simultanés à 499 peuvent donner 501 chaînes. `channel.list` renvoie alors les 500 premières par login et logue un avertissement.
+
 ## Déroulé de la création
 
 ```
