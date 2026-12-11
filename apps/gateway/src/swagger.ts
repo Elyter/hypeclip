@@ -1,6 +1,8 @@
 import { type INestApplication } from '@nestjs/common'
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger'
 
+import { REFRESH_COOKIE } from './auth/cookies'
+
 export const SWAGGER_PATH = 'docs'
 
 /**
@@ -17,6 +19,12 @@ export function setupSwagger(app: INestApplication): void {
     )
     .setVersion('0.0.0')
     .addBearerAuth({ bearerFormat: 'JWT', scheme: 'bearer', type: 'http' })
+    // Le refresh token des routes /auth/refresh et /auth/logout (US1, docs/auth.md).
+    .addCookieAuth(
+      REFRESH_COOKIE,
+      { in: 'cookie', name: REFRESH_COOKIE, type: 'apiKey' },
+      REFRESH_COOKIE,
+    )
     .build()
 
   SwaggerModule.setup(SWAGGER_PATH, app, () => SwaggerModule.createDocument(app, config), {
